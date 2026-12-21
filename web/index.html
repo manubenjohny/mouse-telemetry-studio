@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Mouse Telemetry Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">Mouse Telemetry Studio</div>
+  <select id="recSel" title="Recording"></select>
+  <button id="btnLib" title="Experiments, mice and groups">Library</button>
+  <div id="jobPill" hidden></div>
+  <div class="spacer"></div>
+  <div class="menu"><button class="menubtn">Add data</button><div class="drop" hidden>
+    <button id="btnPnm">Ponemah experiment folder<small>Bring in animals recorded with DSI Ponemah</small></button>
+    <button id="btnImport">EDF or CSV file<small>Any other recording saved as a file</small></button>
+    <button id="btnDemo">Demo recording<small>30 minutes of made-up mouse ECG to practise on</small></button>
+  </div></div>
+  <div class="menu"><button class="menubtn accent" id="menuAuto">Auto-mark</button><div class="drop" hidden>
+    <button id="btnAutoBeat">This beat<small>The beat under the cursor (key C)</small></button>
+    <button id="btnAutoWin">What is on screen<small>Every beat in view (key W)</small></button>
+    <button id="btnLearnBeat">This beat, as learned from my marks<small>Only waves whose learned model passed its test (key I)</small></button>
+    <button id="btnLearnWin">What is on screen, as learned<small>Every beat in view (Shift+I)</small></button>
+    <button id="btnRemark">Whole recording or options ...<small>P, QRS and T on every beat</small></button>
+    <button id="btnDetect">Find R peaks only<small>Just the beats, for heart rate</small></button>
+    <button id="btnProp">Copy my marks to every beat<small>Uses the beats you marked by hand as the example</small></button>
+  </div></div>
+  <div class="menu"><button class="menubtn" id="menuZoom" title="Choose how much to show">Zoom</button><div class="drop" hidden>
+    <button data-beats="2">2 beats</button>
+    <button data-beats="5">5 beats</button>
+    <button data-beats="10">10 beats</button>
+    <button data-beats="25">25 beats</button>
+    <button data-beats="100">100 beats</button>
+    <button data-secs="60">1 minute<small>3</small></button>
+    <button data-secs="0">Whole recording<small>F</small></button>
+  </div></div>
+  <button id="btnMeas" title="Interval measurements and saved results (M)">Measurements</button>
+  <button id="btnEvents" title="Find pauses, early beats, fast runs and irregular stretches (E)">Arrhythmias</button>
+  <button id="btnTrend" title="Heart rate, variability and intervals over time (G)">Trends</button>
+  <button id="btnAvg" title="All beats of a stretch laid over each other and averaged (V)">Average beat</button>
+  <button id="btnAI" title="Beat shapes sorted into groups, and teaching the program from your marks">AI</button>
+  <button id="btnReport" title="One-page summary of this mouse, to print or save as PDF">Report</button>
+  <div class="menu"><button class="menubtn" title="Settings and help">More</button><div class="drop right" hidden>
+    <button id="btnHelp">Keyboard shortcuts<small>H</small></button>
+    <button id="btnTheme">Light / dark colours</button>
+    <label>Signal <select id="cleanSel"><option value="">as recorded</option><option value="baseline">drift removed</option><option value="average">cleaned: averaged beats</option></select></label>
+    <label><input type="checkbox" id="showSlow" checked> Show temperature and activity strips</label>
+    <label><input type="checkbox" id="isoLine" checked> Show the isoelectric line (gray)</label>
+    <label title="Shades the hours when the room lights are off, on the heart rate, temperature, activity and trend plots"><input type="checkbox" id="darkOn" checked> Shade the dark phase (lights off)</label>
+    <label title="Stretches where the signal is lost, shows no clear beats, or where many beats are disturbed are shaded red and their beats are not used in measurements, trends, the average beat and the report"><input type="checkbox" id="noiseOn" checked> Noisy stretches: shade them and leave them out of the numbers</label>
+    <label class="lc">Lights on <input type="time" id="lightsOn" value="07:00"> off <input type="time" id="lightsOff" value="19:00"></label>
+    <label><input type="checkbox" id="snap" checked> Snap R marks to the peak</label>
+    <label><input type="checkbox" id="ylock"> Keep the vertical scale fixed (L)</label>
+  </div></div>
+  <input type="file" id="file" accept=".edf,.csv,.txt,.tsv,.asc" hidden>
+</header>
+
+<canvas id="overview"></canvas>
+<main>
+  <canvas id="plot" tabindex="0"></canvas>
+  <div id="empty" class="card" hidden>
+    <h2>No recordings yet</h2>
+    <p>Drop an <b>.edf</b> or <b>.csv</b> file anywhere on this page, or start with synthetic data.</p>
+    <button class="accent" id="btnDemo2">Generate demo recording</button>
+  </div>
+  <div id="selBar" hidden></div>
+  <aside id="evPanel" class="side" hidden>
+    <div class="panel-head"><b>Rhythm events (possible arrhythmias)</b><button id="evClose">Close</button></div>
+    <div id="evBody"></div>
+  </aside>
+  <aside id="panel" class="side" hidden>
+    <div class="panel-head"><b>Measurements</b><button id="panelClose">Close</button></div>
+    <div id="panelBody"></div>
+  </aside>
+</main>
+
+<div id="labels"></div>
+<footer>
+  <span id="hudCursor">-</span>
+  <span id="hudHr"></span>
+  <span id="hudClean"></span>
+  <span class="spacer"></span>
+  <div class="menu"><button class="menubtn" id="menuWaves" title="Choose which wave marks are drawn">Waves shown</button><div class="drop up" id="waveList" hidden></div></div>
+  <span class="srcs">Marks from:
+    <label title="Marks placed by hand: thick line"><input type="checkbox" id="srcManual" checked> <i class="g man"></i>by hand</label>
+    <label title="Marks from Auto-mark: thin faint line"><input type="checkbox" id="srcAuto" checked> <i class="g auto"></i>ours</label>
+    <label title="Marks imported from Ponemah: short tick at the bottom"><input type="checkbox" id="srcPonemah" checked> <i class="g pnm"></i>Ponemah</label></span>
+  <span id="hudSession"></span>
+</footer>
+
+<div id="toast"></div>
+<div id="help" class="overlay" hidden>
+  <div class="card">
+    <h2>Keyboard shortcuts</h2>
+    <table>
+      <tr><td><kbd>P</kbd> <kbd>Q</kbd> <kbd>R</kbd> <kbd>S</kbd> <kbd>T</kbd></td><td>Place P start, QRS start, R peak, QRS end (end of S), T end at the cursor</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Shift</kbd>+<kbd>T</kbd></td><td>P peak / T peak (when those waves are ticked under "Waves shown"); <kbd>Shift</kbd>+<kbd>S</kbd> for the S peak</td></tr>
+      <tr><td><kbd>X</kbd> or <kbd>Del</kbd></td><td>Delete the mark nearest the cursor</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>X</kbd></td><td>Delete every mark on the beat under the cursor</td></tr>
+      <tr><td><kbd>C</kbd> / <kbd>W</kbd></td><td>Auto-mark the beat under the cursor / every beat on screen. Marks you placed by hand are kept</td></tr>
+      <tr><td><kbd>I</kbd> / <kbd>Shift</kbd>+<kbd>I</kbd></td><td>The same, but placed as the program learned from your hand marks (AI, Teach the program). Only waves whose learned model passed its test are touched; C or W puts the rule-based marks back</td></tr>
+      <tr><td><kbd>A</kbd>, then drag</td><td>Select an area (to remove its marks or zoom to it). <kbd>Shift</kbd>+drag does the same</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
+      <tr><td><kbd>N</kbd> / <kbd>B</kbd></td><td>Jump to next / previous beat</td></tr>
+      <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd> , <kbd>Space</kbd></td><td>Pan, page forward (Shift = back)</td></tr>
+      <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd> , wheel</td><td>Zoom in / out</td></tr>
+      <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>F</kbd></td><td>Show 0.5 s, 5 s, 60 s, whole recording</td></tr>
+      <tr><td><kbd>L</kbd> <kbd>M</kbd> <kbd>H</kbd> <kbd>Esc</kbd></td><td>Lock Y scale, measurements, this help, close</td></tr>
+      <tr><td><kbd>E</kbd>, then <kbd>]</kbd> / <kbd>[</kbd></td><td>Arrhythmia list; go to the next / previous event</td></tr>
+      <tr><td><kbd>G</kbd></td><td>Trends: heart rate, variability and intervals over time</tr>
+      <tr><td><kbd>V</kbd></td><td>Average beat of what is on screen</td></tr>
+    </table>
+    <p class="dim">Thick lines are marks placed by hand, thin faint lines are ours (Auto-mark), short ticks at the bottom are Ponemah's. Each wave has its own colour, shown on the buttons under the trace. Selecting an area also shows how long it is.</p>
+    <button id="helpClose">Close</button>
+  </div>
+</div>
+<div id="trend" class="overlay" hidden>
+  <div class="card wide">
+    <h2>Trends over time: <span id="trName"></span></h2>
+    <div class="row wrap">
+      <label>Show <select id="trMetric"></select></label>
+      <label>one point every <select id="trBin"><option value="10">10 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="3600">1 hour</option></select></label>
+      <label>using marks <select id="trSrc"><option value="">best available</option><option value="manual">by hand only</option><option value="auto">ours only</option><option value="ponemah">Ponemah only</option></select></label>
+    </div>
+    <div id="trStatus" class="status busy"><i></i><span></span></div>
+    <canvas id="trCanvas"></canvas>
+    <div class="dim" id="trDark"></div>
+    <div id="trRead" class="dim">Move over the plot to read values. Click a point to go to that moment in the recording.</div>
+    <p class="dim" id="trNote"></p>
+    <div class="row" style="justify-content:flex-end"><button id="trCsv">Download as CSV</button><button id="trClose">Close</button></div>
+  </div>
+</div>
+<div id="avg" class="overlay" hidden>
+  <div class="card wide">
+    <h2>Average beat: <span id="avgName"></span></h2>
+    <div class="row wrap">
+      <div class="seg" id="avgSeg"><button data-r="view" class="on">What is on screen</button><button data-r="hour">The hour around it</button><button data-r="all">Whole recording</button></div>
+      <label><input type="checkbox" id="avgBeats" checked> show single beats (gray)</label>
+      <label><input type="checkbox" id="avgPeaks"> show the peak marks too</label>
+    </div>
+    <div id="avgStatus" class="status busy"><i></i><span></span></div>
+    <canvas id="avgCanvas"></canvas>
+    <div id="avgTable"></div>
+    <p class="dim">The thick line is the average of the beats, lined up on the R peak; the signal is not filtered. Each coloured line is the middle (median) position of that mark over the beats used, and the band around it covers the middle half of them: a wide band means the mark jumps around from beat to beat. Intervals in the table are measured between these lines.</p>
+    <div class="row" style="justify-content:flex-end"><button id="avgKeep" title="Remember this average, to lay it under another stretch or another mouse">Keep as reference</button><button id="avgClear" hidden>Forget reference</button><button id="avgClose">Close</button></div>
+  </div>
+</div>
+<div id="queueBar" hidden><span></span><button id="qPrev" title="Previous (Shift+N)">&larr;</button><button id="qNext" class="accent" title="Next (N)">Next &rarr;</button><button id="qBack">Back to AI</button><button id="qEnd">Done</button></div>
+<div id="ai" class="overlay" hidden>
+  <div class="card wide aicard">
+    <div class="row" style="align-items:center;margin-top:0"><h2 style="margin:0;flex:1">AI</h2>
+      <div class="seg" id="aiSeg"><button data-v="shapes" class="on">Beat shapes</button><button data-v="teach">Teach the program</button></div>
+      <button id="aiClose">Close</button></div>
+    <div id="aiBody"></div>
+  </div>
+</div>
+<div id="remark" class="overlay" hidden>
+  <div class="card">
+    <h2>Mark all waves</h2>
+    <p class="dim">Places QRS onset, S, QRS end, T and P on each beat from the signal. Marks you placed by hand are kept; earlier marks from this tool in the chosen range are replaced.</p>
+    <table class="form">
+      <tr><td>Range</td><td><select id="rmRange"><option value="view">What is on screen now</option><option value="all">Whole recording</option></select></td></tr>
+      <tr><td>R peaks</td><td><select id="rmAnchor"><option value="existing">Use the R marks already there</option><option value="detect">Find R peaks ourselves</option></select></td></tr>
+      <tr id="rmPolRow" hidden><td>R direction</td><td><select id="rmPol"><option value="0">Largest deflection (automatic)</option><option value="1">Upward peak</option><option value="-1">Downward peak</option></select></td></tr>
+    </table>
+    <div id="rmOut" class="dim"></div>
+    <div class="row" style="justify-content:flex-end"><button id="rmClose">Close</button><button id="rmRun" class="accent">Mark waves</button></div>
+  </div>
+</div>
+<div id="lib" class="overlay" hidden>
+  <div class="card wide">
+    <div class="row" style="align-items:center"><h2 style="flex:1;margin:0">Library</h2><button id="libStore" title="Where everything is kept, how much room it takes, and moving it">Storage</button><button id="libAddPnm">Add Ponemah folder</button><button id="libAddFile">Add file</button><button id="libClose">Close</button></div>
+    <div id="libBody"></div>
+  </div>
+</div>
+<div id="pnm" class="overlay" hidden>
+  <div class="card">
+    <h2>Import from a Ponemah experiment folder</h2>
+    <p class="dim">Paste the folder that holds the .PnmWav files. The original files are only read, never changed.</p>
+    <div class="row"><input type="text" id="pnmPath" placeholder="C:\...\experiment folder" spellcheck="false"><button id="pnmScan" class="accent">Scan</button></div>
+    <div class="row" style="align-items:center"><span class="dim" style="white-space:nowrap">Put them in experiment:</span><input type="text" id="pnmExpt" placeholder="leave empty to use the folder's name" spellcheck="false"></div>
+    <div id="pnmList"></div>
+    <label class="dim"><input type="checkbox" id="pnmMarks" checked> also bring in Ponemah's own beat marks</label><br>
+    <label class="dim"><input type="checkbox" id="pnmAuto" checked> analyse each animal straight away in the background (beats, waves, noisy stretches, intervals, arrhythmias)</label>
+    <div class="row" style="justify-content:flex-end"><button id="pnmAll" hidden>Import all new</button><button id="pnmClose">Close</button></div>
+  </div>
+</div>
+<script src="avgbeat.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

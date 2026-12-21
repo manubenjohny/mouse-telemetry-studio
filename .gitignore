@@ -1,0 +1,12 @@
+# recordings, marks and results never belong in the repository
+data/
+*.PnmWav
+*.PnmMarks
+*.PnmExp
+*.edf
+# build output
+build/
+dist/
+__pycache__/
+*.pyc
+.claude/
