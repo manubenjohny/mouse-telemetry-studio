@@ -123,8 +123,9 @@ def _build_pyramid(d: Path, ch: int, n: int) -> tuple[int, float, float]:
 
 
 # ---- the library: every recording belongs to an experiment and a mouse; a mouse has a group ----
-#   experiment > mouse (in a group, e.g. WT / KO / treated) > one or more recordings (sessions)
-INFO = ("expt", "mouse", "group", "session")
+#   project > experiment > mouse (in a group, e.g. WT / KO / treated) > one or more recordings (sessions)
+# A project is a property of the experiment: every recording of an experiment carries the same project name.
+INFO = ("project", "expt", "mouse", "group", "session")
 
 
 def with_info(m: dict) -> dict:
@@ -132,6 +133,7 @@ def with_info(m: dict) -> dict:
     src = m.get("source") if isinstance(m.get("source"), dict) else {}
     m.setdefault("expt", Path(src["folder"]).name if src.get("folder") else "Unsorted")
     m.setdefault("mouse", m.get("name") or "?")
+    m.setdefault("project", "")
     m.setdefault("group", "")
     m.setdefault("session", (m.get("start") or "")[:10])
     return m
@@ -154,13 +156,22 @@ def set_info(rec_id: str, fields: dict) -> dict:
     """Change experiment / mouse / group / session (and name). A group belongs to the mouse, so it is
     applied to all of that mouse's recordings in the experiment."""
     m = with_info(get_meta(rec_id))
+    was = m["expt"]
     for k in INFO + ("name",):
         if k in fields and fields[k] is not None:
             v = str(fields[k]).strip()[:80]
             if k in ("expt", "mouse", "name") and not v:
                 raise ValueError(f"{k} cannot be empty")
             m[k] = v
+    others = [o for o in list_recordings() if o["id"] != rec_id and o["expt"] == m["expt"]]
+    if fields.get("project") is None and m["expt"] != was and others:
+        m["project"] = others[0]["project"]           # moved into another experiment: it is in that experiment's project
     (rec_dir(rec_id) / "meta.json").write_text(json.dumps(m))
+    if fields.get("project") is not None:              # the whole experiment goes with it
+        for o in others:
+            if o["project"] != m["project"]:
+                o["project"] = m["project"]
+                (rec_dir(o["id"]) / "meta.json").write_text(json.dumps(o))
     if "group" in fields:
         for o in list_recordings():
             if o["id"] != rec_id and o["expt"] == m["expt"] and o["mouse"] == m["mouse"] and o["group"] != m["group"]:

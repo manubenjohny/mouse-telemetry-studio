@@ -15,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 CONFIG = Path.home() / ".mouse-telemetry-studio" / "config.json"
 DEFAULT = Path.home() / "Mouse Telemetry Studio Data"

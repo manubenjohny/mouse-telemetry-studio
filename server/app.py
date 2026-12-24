@@ -202,7 +202,7 @@ def library(p, q, body, req):
     out = []
     for m in recs:
         src = m.get("source") if isinstance(m.get("source"), dict) else None
-        out.append({k: m.get(k) for k in ("id", "name", "expt", "mouse", "group", "session", "start", "duration", "created")}
+        out.append({k: m.get(k) for k in ("id", "name", "project", "expt", "mouse", "group", "session", "start", "duration", "created")}
                    | {"work": work.get(m["id"], {}), "auto": jobs.last_done(m["id"]), "job": running.get(m["id"]),
                       "ecg": m["channels"][quality.ecg_channel(m)]["fs"] >= 200,
                       "from": src.get("format") if src else None,

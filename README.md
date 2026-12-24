@@ -9,7 +9,7 @@ A program for looking at, marking and measuring mouse telemetry ECG (DSI Ponemah
 - Arrhythmia screening (pauses, early and ventricular beats, runs, AV block, possible atrial fibrillation), each finding checked against the signal and listed for review.
 - Noisy stretches are found and can be left out of the measurements.
 - Beat shapes sorted into groups, and models that learn wave positions from your own hand marks, tested before they are offered.
-- A Library to organise mice by experiment and group, and a Storage view that shows where everything is kept.
+- A Library to organise mice by project, experiment and group (choose a project to see only its recordings), and a Storage view that shows where everything is kept.
 
 This is research software. It is not a medical device, and its automatic marks and arrhythmia findings should be checked by a person.
 

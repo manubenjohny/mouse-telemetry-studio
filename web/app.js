@@ -277,17 +277,44 @@ function openReport(id) {
   window.open(`report.html?rec=${id}&on=${encodeURIComponent(LC.on)}&off=${encodeURIComponent(LC.off)}&skip=${NOISE.on ? 1 : 0}`, '_blank');
 }
 
+// ---------- projects: a project holds experiments; choosing one hides everything else ----------
+const PROJ = { cur: localStorage.getItem('project') || '', extra: JSON.parse(localStorage.getItem('projects') || '[]') };   // '' = all projects
+function projNames() {
+  return [...new Set([...S.recs.map(r => r.project || ''), ...PROJ.extra].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+function inProj(r) { return !PROJ.cur || (r.project || '') === PROJ.cur; }
+function setProject(p) {
+  PROJ.cur = p; localStorage.setItem('project', p);
+  rebuildRecSel();
+  if (!$('lib').hidden && LIB.view !== 'storage') renderLib();
+}
+function newProject() {
+  const v = (prompt('Name of the new project:') || '').trim().slice(0, 80);
+  if (!v) return null;
+  if (!PROJ.extra.includes(v)) { PROJ.extra.push(v); localStorage.setItem('projects', JSON.stringify(PROJ.extra)); }
+  return v;
+}
+function projOptions(cur, first) {
+  return `<option value="">${first}</option>` + projNames().map(p => `<option value="${esc(p)}"${p === cur ? ' selected' : ''}>${esc(p)}</option>`).join('') + '<option value="__new__">+ New project ...</option>';
+}
 // ---------- recordings ----------
 function rebuildRecSel() {
   for (const r of S.recs) {                      // defaults, in case the program is older than this page
-    r.expt = r.expt || 'Unsorted'; r.mouse = r.mouse || r.name; r.group = r.group || ''; r.session = r.session || '';
+    r.expt = r.expt || 'Unsorted'; r.mouse = r.mouse || r.name; r.group = r.group || ''; r.session = r.session || ''; r.project = r.project || '';
   }
+  const names = projNames();
+  if (PROJ.cur && !names.includes(PROJ.cur)) { PROJ.cur = ''; localStorage.setItem('project', ''); }
+  const ps = $('projSel');
+  ps.hidden = !names.length;
+  ps.innerHTML = '<option value="">All projects</option>' + names.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+  ps.value = PROJ.cur;
   const sel = $('recSel');
   sel.innerHTML = '';
   const twice = {};                              // a mouse with more than one recording shows its session too
   for (const r of S.recs) twice[r.expt + '|' + r.mouse] = (twice[r.expt + '|' + r.mouse] || 0) + 1;
   let og = null, cur = null;
   for (const r of S.recs) {
+    if (!inProj(r) && !(S.rec && S.rec.id === r.id)) continue;      // only the chosen project (and whatever is open)
     const key = r.expt + (r.group ? ' - ' + r.group : '');
     if (key !== cur) { og = document.createElement('optgroup'); og.label = cur = key; sel.appendChild(og); }
     const o = document.createElement('option');
@@ -338,7 +365,7 @@ const libKey = r => `${r.name}|${r.start}|${Math.round(r.duration)}`;
 async function openLib() {
   $('lib').hidden = false; pollJobs();
   if (!LIB.rows && S.recs.length) {       // the list is already known: show it at once, the details of each mouse follow
-    LIB.rows = S.recs.map(r => ({ id: r.id, name: r.name, expt: r.expt, mouse: r.mouse, group: r.group, session: r.session, start: r.start,
+    LIB.rows = S.recs.map(r => ({ id: r.id, name: r.name, project: r.project, expt: r.expt, mouse: r.mouse, group: r.group, session: r.session, start: r.start,
       duration: r.duration, created: r.created, work: {}, pending: true, ecg: r.channels.some(c => c.fs >= 200) }));
     renderLib();
   } else if (!LIB.rows) $('libBody').innerHTML = '<p class="dim">Loading ...</p>';
@@ -353,8 +380,8 @@ async function loadLib() {
   } catch (e) { fail(e); }
 }
 function libExpts() {
-  const names = new Set((LIB.rows || []).map(r => r.expt));
-  for (const x of Object.keys(LIB.extra)) names.add(x);
+  const names = new Set((LIB.rows || []).filter(inProj).map(r => r.expt));
+  for (const x of Object.keys(LIB.extra)) if (!(LIB.rows || []).some(r => r.expt === x)) names.add(x);      // new, still empty experiments
   return [...names].sort((a, b) => (a === 'Unsorted') - (b === 'Unsorted') || a.localeCompare(b));
 }
 function libBadges(r, dupOf) {
@@ -473,7 +500,8 @@ function renderLib() {
   const safe = extraCopies.filter(r => !r.work.by_hand && !r.work.reviewed);
   let h = '';
   if (extraCopies.length) h += `<div class="libwarn"><b>${extraCopies.length} recording${extraCopies.length > 1 ? 's are' : ' is'} in the program twice.</b> The copy holding your marks and review is kept as the main one.${safe.length ? ` <button id="libDedupe">Remove the ${safe.length} extra cop${safe.length > 1 ? 'ies' : 'y'} that hold none of your work</button>` : ''}</div>`;
-  h += '<div class="libgrid"><nav class="libnav"><div class="navh">Experiments</div>';
+  const xProj = (mine[0] && mine[0].project) || '';
+  h += `<div class="libgrid"><nav class="libnav"><div class="navh">Project</div><select id="libProj" title="Show only the experiments of one project, here and in the list of recordings at the top">${projOptions(PROJ.cur, 'All projects')}</select><div class="navh">Experiments</div>`;
   for (const x of expts) {
     const n = new Set(rows.filter(r => r.expt === x).map(r => r.mouse)).size;
     h += `<button class="xbtn ${x === X ? 'on' : ''}" data-x="${esc(x)}" title="Click to show. Drop a mouse here to move it into this experiment.">${esc(x)}<small>${n} ${n === 1 ? 'mouse' : 'mice'}</small></button>`;
@@ -481,7 +509,7 @@ function renderLib() {
   h += '<button id="libNewX" class="ghost">+ New experiment</button></nav><section class="libmain">';
   const groups = [...new Set(['', ...mine.map(r => r.group), ...(LIB.extra[X] || [])])].sort((a, b) => (b === '') - (a === '') || a.localeCompare(b));
   const nm = new Set(mine.map(r => r.mouse)).size;
-  h += `<div class="libhead"><h3>${esc(X)}</h3><button id="libRenX" title="Rename this experiment">Rename</button><span class="dim">${nm} ${nm === 1 ? 'mouse' : 'mice'}, ${mine.length} recording${mine.length === 1 ? '' : 's'}</span>
+  h += `<div class="libhead"><h3>${esc(X)}</h3><button id="libRenX" title="Rename this experiment">Rename</button><label class="xproj" title="The project this experiment belongs to">in project <select id="libXProj">${projOptions(xProj, 'none')}</select></label><span class="dim">${nm} ${nm === 1 ? 'mouse' : 'mice'}, ${mine.length} recording${mine.length === 1 ? '' : 's'}</span>
     <span style="flex:1"></span><input type="search" id="libQ" placeholder="Find a mouse ..." value="${esc(LIB.q)}"><button id="libNewG">+ New group</button></div>
     <p class="dim tip">To sort mice into groups: tick them and choose where they go, or drag a mouse onto a group, or use the menu on its card. Click a name to rename it.</p>`;
   for (const m of [...LIB.sel]) if (!mine.some(r => r.mouse === m)) LIB.sel.delete(m);
@@ -579,6 +607,11 @@ function renderLib() {
     try { for (const r of mine) await info(r.id, { expt: v }); await after(); } catch (e) { fail(e); } };
   $('libNewX').onclick = () => { const v = (prompt('Name of the new experiment:') || '').trim().slice(0, 80); if (!v) return; LIB.extra[v] = LIB.extra[v] || []; libSave(); LIB.expt = v; renderLib(); };
   $('libNewG').onclick = () => { if (newGroup()) renderLib(); };
+  $('libProj').onchange = e => { let v = e.target.value; if (v === '__new__') { v = newProject(); if (v === null) { renderLib(); return; } } LIB.expt = null; setProject(v); if (v && !libExpts().length) toast(`"${v}" is empty so far: choose All projects, open an experiment and put it "in project" ${v}`); };
+  $('libXProj').onchange = async e => {
+    let v = e.target.value; if (v === '__new__') { v = newProject(); if (v === null) { renderLib(); return; } }
+    if (!mine.length) { toast('Add a recording to this experiment first'); renderLib(); return; }
+    try { await info(mine[0].id, { project: v }); if (PROJ.cur && v !== PROJ.cur) { PROJ.cur = v; localStorage.setItem('project', v); } toast(v ? `"${X}" is now in project "${v}"` : `"${X}" is in no project now`); await after(); } catch (err) { fail(err); } };
   $('libQ').oninput = e => { LIB.q = e.target.value; const pos = e.target.selectionStart; renderLib(); const n = $('libQ'); n.focus(); n.setSelectionRange(pos, pos); };
   if ($('libDedupe')) $('libDedupe').onclick = async () => {
     if (!confirm(`Remove ${safe.length} extra cop${safe.length > 1 ? 'ies' : 'y'}?\n\n${safe.map(r => `${r.mouse} (added ${new Date(r.created * 1000).toLocaleString()})`).join('\n')}\n\nThese hold no marks placed by hand and no arrhythmia review. The other copy of each animal stays. This cannot be undone; the original files on disk are not touched.`)) return;
@@ -1698,6 +1731,7 @@ $('trCanvas').addEventListener('click', e => {
 });
 
 $('recSel').onchange = e => openRec(S.recs.find(r => r.id === e.target.value));
+$('projSel').onchange = e => setProject(e.target.value);
 $('btnImport').onclick = () => $('file').click();
 $('file').onchange = e => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; };
 $('btnPnm').onclick = () => { try { $('pnmPath').value = $('pnmPath').value || localStorage.getItem('pnmPath') || ''; } catch (e) { /* ignore */ } $('pnm').hidden = false; $('pnmPath').focus(); };
