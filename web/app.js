@@ -1338,7 +1338,16 @@ const TMETRICS = [   // key, name, unit, needs all wave marks (slower) rather th
   ['HR_bpm', 'Heart rate', 'bpm', false], ['SDNN_ms', 'Heart rate variability: SDNN', 'ms', false],
   ['RMSSD_ms', 'Heart rate variability: RMSSD', 'ms', false], ['PR_ms', 'PR interval', 'ms', true],
   ['QRS_ms', 'QRS duration', 'ms', true], ['QT_ms', 'QT interval', 'ms', true], ['QTc_ms', 'QTc', 'ms', true],
+  // rhythm events over time (keys starting "ev:"): how many start in each stretch of time, scaled to per hour
+  ['ev:vent', 'Events per hour: all ventricular kinds', 'per hour', false], ['ev:altqrs', 'Events per hour: Alternating QRS', 'per hour', false],
+  ['ev:altpct', 'Time spent in Alternating QRS', '% of the time', false], ['ev:vrun', 'Events per hour: Ventricular run (VT)', 'per hour', false],
+  ['ev:bigeminy', 'Events per hour: Bigeminy', 'per hour', false], ['ev:couplet', 'Events per hour: Ventricular couplet', 'per hour', false],
+  ['ev:pvc', 'Events per hour: Ventricular beat (PVC)', 'per hour', false], ['ev:vbeat', 'Events per hour: Odd-shaped beat', 'per hour', false],
+  ['ev:avblock', 'Events per hour: AV block', 'per hour', false], ['ev:pause', 'Events per hour: Pause / dropped beat', 'per hour', false],
+  ['ev:af', 'Events per hour: Possible atrial fibrillation', 'per hour', false], ['ev:early', 'Events per hour: Early beat', 'per hour', false],
+  ['ev:run', 'Events per hour: Fast run', 'per hour', false],
 ];
+const trIsEv = () => $('trMetric').value.startsWith('ev:');
 const TREND = { data: null, seq: 0, hover: -1, box: null };
 function trStatus(state, text) { const el = $('trStatus'); el.className = 'status ' + state; el.querySelector('span').textContent = text; }
 function trParams() {
@@ -1347,6 +1356,7 @@ function trParams() {
   if ($('trSrc').value) p.set('sources', $('trSrc').value);
   if (full) p.set('full', '1');
   if (NOISE.on) p.set('skip', '1');
+  if (trIsEv()) p.set('ev', EV.level);
   return p;
 }
 function openTrend() {
@@ -1358,11 +1368,20 @@ function openTrend() {
 }
 async function loadTrend() {
   const rec = S.rec, seq = ++TREND.seq, m = TMETRICS.find(x => x[0] === $('trMetric').value);
-  trStatus('busy', m[3] && dur() > 3600 ? 'Calculating ... intervals over a long recording can take half a minute the first time.' : 'Calculating ...');
+  trStatus('busy', trIsEv() ? 'Counting events ... the first time on a recording, finding them can take a couple of minutes.' : m[3] && dur() > 3600 ? 'Calculating ... intervals over a long recording can take half a minute the first time.' : 'Calculating ...');
   try {
     const d = await api(`/api/rec/${rec.id}/trend?${trParams()}`);
     if (seq !== TREND.seq) return;
     TREND.data = d; TREND.hover = -1;
+    if (trIsEv()) {
+      const total = d[m[0]].reduce((a, v) => a + v, 0), lvl = { strict: 'Strict', balanced: 'Balanced', all: 'Everything' }[d.ev_level] || d.ev_level;
+      trStatus('ok', m[0] === 'ev:altpct' ? `Up to date. Calculated at ${new Date().toLocaleTimeString()}.`
+        : `Up to date. ${Math.round(total * d.bin / 3600).toLocaleString()} events of this kind in the recording. Calculated at ${new Date().toLocaleTimeString()}.`);
+      $('trNote').textContent = `Counts what the Arrhythmias list shows at its "${lvl}" setting: events you removed are left out, events you confirmed or entered yourself are always counted. `
+        + (m[0] === 'ev:altpct' ? 'Each point is the share of that stretch of time spent in Alternating QRS.' : 'Each point is the number of events that start in that stretch of time, scaled to events per hour. A stretch-type event (a run, alternating QRS) counts once, where it starts.')
+        + (d.bin < 300 ? ' With short stretches of time the per-hour figure jumps in big steps: try 5 minutes or longer.' : '');
+      drawTrend(); return;
+    }
     const have = d[m[0]].filter(v => v !== null).length;
     trStatus(have ? 'ok' : 'err', have
       ? `Up to date. Calculated at ${new Date().toLocaleTimeString()} from ${d.beats.toLocaleString()} beats; ${d.excluded_pct}% of beat-to-beat intervals left out as irregular.`
@@ -1449,6 +1468,7 @@ function drawTrend() {
   g.clearRect(0, 0, W, H);
   if (lo > hi) return;
   const pad = (hi - lo) * 0.08 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad;
+  if (m[0].startsWith('ev:')) lo = 0;                       // counts start at zero
   const X = t => L + t / T * pw, Y = v => top + ph - (v - lo) / (hi - lo) * ph;
   TREND.box = { L, pw, T };
   g.font = '11px ui-monospace, Consolas, monospace'; g.textBaseline = 'middle'; g.lineWidth = 1;
@@ -1919,7 +1939,7 @@ for (const b of document.querySelectorAll('button[data-secs]')) b.onclick = () =
 for (const [k, name] of TMETRICS) $('trMetric').appendChild(Object.assign(document.createElement('option'), { value: k, textContent: name }));
 $('btnTrend').onclick = openTrend; $('btnEvents').onclick = () => toggleEvents(); $('evClose').onclick = () => toggleEvents(false); $('trClose').onclick = () => { $('trend').hidden = true; };
 for (const id of ['trMetric', 'trBin', 'trSrc']) $(id).onchange = loadTrend;
-$('trCsv').onclick = () => { const p = trParams(); p.delete('full'); location.href = `/api/rec/${S.rec.id}/trend.csv?${p}`; };
+$('trCsv').onclick = () => { const p = trParams(); p.delete('full'); p.set('ev', EV.level); location.href = `/api/rec/${S.rec.id}/trend.csv?${p}`; };
 $('trCanvas').addEventListener('pointermove', e => {
   const i = trendIndex(e), d = TREND.data;
   if (i === TREND.hover || !d) return;

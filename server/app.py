@@ -347,8 +347,43 @@ def _trend(p, q):
                                     full, meta["duration"], _skip(q))
 
 
+EV_TREND = ("altqrs", "vrun", "bigeminy", "couplet", "pvc", "vbeat", "avblock", "pause", "af", "early", "run")
+EV_VENT = ("altqrs", "vrun", "bigeminy", "couplet", "pvc")
+
+
+def _event_trend(rec, t, level, sources):
+    """Events per hour in each time bin of a trend, by kind. Counts what the Arrhythmias list shows at the
+    given setting (strict / balanced / all), leaves out what a person removed and adds what they entered."""
+    import numpy as np
+    d = events.reviewed(rec, sources)
+    floor = {"strict": d["levels"]["strict"], "balanced": d["levels"]["balanced"]}.get(level, 0)
+    b = float(t["bin"])
+    centres = np.asarray(t["t"], dtype=float)
+    if centres.size == 0:
+        return {}
+    edges = np.concatenate([centres - b / 2, [centres[-1] + b / 2]])
+    out, per_hour = {}, 3600.0 / b
+    counted = [e for e in d["events"] if e.get("verdict") != "reject"
+               and (e.get("verdict") in ("real", "added") or e.get("conf", 100) >= floor)]
+    for k in EV_TREND:
+        ts = [e["t"] for e in counted if e["type"] == k]
+        out["ev:" + k] = [round(float(c) * per_hour, 2) for c in np.histogram(ts, bins=edges)[0]]
+    out["ev:vent"] = [round(float(c) * per_hour, 2) for c in np.histogram([e["t"] for e in counted if e["type"] in EV_VENT], bins=edges)[0]]
+    burden = np.zeros(centres.size)                     # share of each bin spent in alternating QRS
+    for e in counted:
+        if e["type"] == "altqrs" and e["t1"] > e["t"]:
+            i0, i1 = int(np.searchsorted(edges, e["t"], "right")) - 1, int(np.searchsorted(edges, e["t1"], "left")) - 1
+            for i in range(max(i0, 0), min(i1, centres.size - 1) + 1):
+                burden[i] += max(0.0, min(e["t1"], edges[i + 1]) - max(e["t"], edges[i]))
+    out["ev:altpct"] = [round(float(v) / b * 100.0, 2) for v in burden]
+    out["ev_level"], out["ev_counted"] = level, len(counted)
+    return out
+
+
 def trend(p, q, body, req):
     meta, t = _trend(p, q)
+    if q.get("ev"):
+        t = dict(t, **_event_trend(p["rec"], t, q["ev"], marks.parse_sources(q.get("sources"))))
     return dict(t, recording={"id": meta["id"], "name": meta["name"], "start": meta.get("start"),
                               "duration": meta["duration"]})
 
@@ -356,7 +391,15 @@ def trend(p, q, body, req):
 def trend_csv(p, q, body, req):
     meta, t = _trend(p, dict(q, full="1"))
     keys = [k for k in ("HR_bpm", "SDNN_ms", "RMSSD_ms", "PR_ms", "QRS_ms", "QT_ms", "QTc_ms") if k in t]
-    lines = ["bin_start_s,bin_end_s,normal_beats," + ",".join(keys)]
+    names = list(keys)
+    if q.get("ev"):
+        t = dict(t, **_event_trend(p["rec"], t, q["ev"], marks.parse_sources(q.get("sources"))))
+        for k in EV_TREND + ("vent",):
+            keys.append("ev:" + k)
+            names.append(("ventricular_events_all" if k == "vent" else re.sub(r"[^a-z0-9]+", "_", events.NAMES[k].lower()).strip("_")) + "_per_hour")
+        keys.append("ev:altpct")
+        names.append("alternating_qrs_pct_of_time")
+    lines = ["bin_start_s,bin_end_s,normal_beats," + ",".join(names)]
     for i, c in enumerate(t["t"]):
         lines.append(f"{c - t['bin'] / 2:.1f},{c + t['bin'] / 2:.1f},{t['n'][i]}," +
                      ",".join("" if t[k][i] is None else str(t[k][i]) for k in keys))
