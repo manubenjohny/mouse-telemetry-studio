@@ -11,6 +11,7 @@
   <div class="brand">Mouse Telemetry Studio</div>
   <select id="projSel" title="Project: show only its recordings here and in the Library" hidden></select>
   <select id="recSel" title="Recording"></select>
+  <span id="jumpWrap"><input type="text" id="jumpBox" autocomplete="off" placeholder="Go to: time or #event" title="Jump to a time (19:30 = 19 min 30 s, 2:05:10 = 2 h 5 min 10 s, 2h, 90m) or to an event by its number in the Arrhythmias list (#500). Key: J"><span id="jumpSays" hidden></span></span>
   <button id="btnLib" title="Experiments, mice and groups">Library</button>
   <div id="jobPill" hidden></div>
   <div class="spacer"></div>
@@ -101,6 +102,7 @@
       <tr><td><kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Shift</kbd>+<kbd>T</kbd></td><td>P peak / T peak (when those waves are ticked under "Waves shown"); <kbd>Shift</kbd>+<kbd>S</kbd> for the S peak</td></tr>
       <tr><td><kbd>X</kbd> or <kbd>Del</kbd></td><td>Delete the mark nearest the cursor</td></tr>
       <tr><td><kbd>Shift</kbd>+<kbd>X</kbd></td><td>Delete every mark on the beat under the cursor</td></tr>
+      <tr><td><kbd>J</kbd></td><td>Jump: type a time (<kbd>19:30</kbd> = 19 min 30 s, <kbd>2:05:10</kbd>, <kbd>2h</kbd>, <kbd>90m</kbd>) or an event number from the Arrhythmias list (<kbd>#500</kbd>) and press Enter</td></tr>
       <tr><td><kbd>D</kbd></td><td>Enter a rhythm event yourself: at the cursor, or over an area you selected first (<kbd>A</kbd>, or Shift+drag). Type what it is (pvc, vt, av block, or your own words) and press Enter</td></tr>
       <tr><td><kbd>C</kbd> / <kbd>W</kbd></td><td>Auto-mark the beat under the cursor / every beat on screen. Marks you placed by hand are kept</td></tr>
       <tr><td><kbd>I</kbd> / <kbd>Shift</kbd>+<kbd>I</kbd></td><td>The same, but placed as the program learned from your hand marks (AI, Teach the program). Only waves whose learned model passed its test are touched; C or W puts the rule-based marks back</td></tr>

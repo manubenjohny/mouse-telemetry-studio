@@ -1171,6 +1171,56 @@ function toggleEvents(show) {
   invalidate();
 }
 
+// ---------- jump box: a time, or the number of an event in the Arrhythmias list ----------
+// Times read the way the time axis writes them: 19:30 is 19 min 30 s, 2:05:10 is 2 h 5 min 10 s.
+function readJump(text) {
+  const s = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!s) return null;
+  let m = s.match(/^(?:#|e|ev|event)\s*(\d+)$/) || (!$('evPanel').hidden && s.match(/^(\d+)$/));
+  if (m) return { ev: +m[1] };
+  let t = null;
+  if ((m = s.match(/^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/))) t = +m[1] * 3600 + +m[2] * 60 + +m[3];
+  else if ((m = s.match(/^(\d+):(\d{1,2}(?:\.\d+)?)$/))) t = +m[1] * 60 + +m[2];
+  else if ((m = s.match(/^(?:(\d+(?:\.\d+)?) ?h)? ?(?:(\d+(?:\.\d+)?) ?m(?:in)?)? ?(?:(\d+(?:\.\d+)?) ?s(?:ec)?)?$/)) && (m[1] || m[2] || m[3])) t = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+  else if ((m = s.match(/^(\d+(?:\.\d+)?)$/))) t = +m[1];                 // a bare number, panel closed: seconds
+  return t === null ? { bad: true } : { t };
+}
+function sayTime(t) {
+  const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = +(t % 60).toFixed(2);
+  return [h ? h + ' h' : '', h || m ? m + ' min' : '', s + ' s'].filter(Boolean).join(' ');
+}
+function jumpSay() {
+  const box = $('jumpBox'), says = $('jumpSays'), j = S.rec ? readJump(box.value) : null;
+  says.hidden = !j;
+  if (!j) return;
+  if (j.bad) says.textContent = 'Not understood. Try 19:30, 2:05:10, 2h, 90m, or #500';
+  else if (j.ev !== undefined) {
+    const list = EV.data ? evFiltered() : null, e = list && list[j.ev - 1];
+    says.textContent = !list ? `Enter opens Arrhythmias and goes to event ${j.ev}` : !e ? `The list has ${list.length.toLocaleString()} events (of the kinds switched on)`
+      : `Enter: event ${j.ev.toLocaleString()} of ${list.length.toLocaleString()}, ${EV.data.names[e.type]} at ${fmtTime(e.t, 100)}`;
+  } else says.textContent = j.t > dur() ? `The recording is only ${sayTime(dur())} long` : `Enter: ${sayTime(j.t)} into the recording`;
+}
+async function jumpGo() {
+  const box = $('jumpBox'), j = S.rec ? readJump(box.value) : null;
+  if (!j || j.bad) return;
+  if (j.ev !== undefined) {
+    if (!EV.data) { toggleEvents(true); for (let i = 0; i < 1200 && !EV.data && !$('evPanel').hidden; i++) await new Promise(r => setTimeout(r, 250)); }
+    else if ($('evPanel').hidden) toggleEvents(true);
+    const list = EV.data ? (EV.shown = evFiltered()) : [];
+    if (!list[j.ev - 1]) { toast(list.length ? `The list has ${list.length.toLocaleString()} events (of the kinds switched on)` : 'No events to go to'); return; }
+    gotoEvent(j.ev - 1);
+  } else {
+    if (j.t > dur()) { toast(`The recording is only ${sayTime(dur())} long`); return; }
+    centerOn(j.t, Math.min(span(), 10));
+    toast(`At ${sayTime(j.t)}`);
+  }
+  box.value = ''; $('jumpSays').hidden = true; box.blur();
+}
+$('jumpBox').oninput = jumpSay;
+$('jumpBox').onfocus = jumpSay;
+$('jumpBox').onblur = () => setTimeout(() => { $('jumpSays').hidden = true; }, 150);
+$('jumpBox').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') jumpGo(); else if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); } };
+
 // ---------- rhythm events entered by hand: D (or "+ Event"), then the number of the kind ----------
 const MY = { list: [], last: null, range: null };
 const MYNAMES = { pvc: 'Ventricular beat (PVC)', couplet: 'Ventricular couplet', bigeminy: 'Bigeminy', vrun: 'Ventricular run (VT)', avblock: 'AV block',
@@ -1773,7 +1823,7 @@ window.addEventListener('keydown', e => {
     f: () => setView(0, dur()),
     1: () => centerOn(S.cursorT, 0.5), 2: () => centerOn(S.cursorT, 5), 3: () => centerOn(S.cursorT, 60),
     l: () => { $('ylock').checked = !$('ylock').checked; invalidate(); },
-    m: () => togglePanel(), d: openQuick,
+    m: () => togglePanel(), d: openQuick, j: () => { $('jumpBox').focus(); $('jumpBox').select(); },
   };
   if (acts[k]) { e.preventDefault(); acts[k](); }
 });

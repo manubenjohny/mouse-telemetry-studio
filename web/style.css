@@ -294,3 +294,10 @@ table.aitab td { white-space: normal; } table.aitab button { margin: 0 4px 4px 0
 #evQuick input { width: 100%; margin: 8px 0 6px; padding: 7px 9px; border: 1px solid var(--btn-border); border-radius: 6px; background: var(--bg); color: inherit; box-sizing: border-box; }
 #evQuick .qhere { display: flex; align-items: center; gap: 8px; margin: 4px 0; } #evQuick .qhere span { flex: 1; }
 #evQuick #qxText { font-size: 15px; margin: 0 0 4px; } #evQuick #qxSays { margin-bottom: 8px; } #evQuick .qgrid button.hit { outline: 2px solid var(--accent); background: var(--bg); }
+
+/* jump box */
+#jumpWrap { position: relative; display: inline-block; }
+#jumpBox { width: 168px; padding: 7px 9px; border: 1px solid var(--btn-border); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; }
+#jumpBox:focus { outline: 2px solid var(--accent); }
+#jumpSays { position: absolute; left: 0; top: calc(100% + 4px); z-index: 45; white-space: nowrap; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; box-shadow: 0 6px 20px #0003; }
+#jumpSays[hidden] { display: none; }
