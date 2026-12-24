@@ -315,3 +315,4 @@ header { flex-wrap: nowrap; } header .brand { white-space: nowrap; } header > bu
 @media (max-width: 1100px) { header .brand { display: none; } #jumpBox { width: 150px; } }
 .selhint { font-size: 12px; }
 #evList { position: relative; max-height: 34vh; min-height: 120px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; background: var(--bg); }
+.chips button.part { background: var(--btn-hover); border-style: dashed; } .chips .kinds { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; } .chips .kinds button { font-size: 12px; padding: 3px 8px; } .chips button.ghost { border-style: dashed; color: var(--dim); }

@@ -1030,6 +1030,8 @@ function togglePanel(show) {
 // ---------- rhythm events (possible arrhythmias) ----------
 const EV = { data: null, seq: 0, types: null, level: (() => { try { return localStorage.getItem('evLevel') || 'balanced'; } catch (e) { return 'balanced'; } })(), showRemoved: false, cur: -1, shown: [] };
 const EVCOL = { altqrs: '#7c3aed', vrun: '#b0005a', bigeminy: '#c2410c', couplet: '#a16207', pvc: '#db2777', vbeat: '#6b7280', avblock: '#0e7490', af: '#4d7c0f', pause: '#d7263d', early: '#e07b00', run: '#7b2fbf', irregular: '#1d4ed8', gap: '#8c98a6', other: '#0a7f6b' };
+const EVGROUPS = [['Ventricular', ['altqrs', 'vrun', 'bigeminy', 'couplet', 'pvc'], '#b0005a'], ['Pauses and block', ['pause', 'avblock'], '#d7263d'],
+  ['Atrial and fast', ['af', 'early', 'run'], '#e07b00'], ['Unsure', ['vbeat', 'irregular', 'gap', 'other'], '#6b7280']];
 const EVTYPES = ['altqrs', 'vrun', 'bigeminy', 'couplet', 'pvc', 'vbeat', 'avblock', 'pause', 'af', 'early', 'run', 'irregular', 'gap', 'other'];
 const FLAG = { missed: 'looks like a beat the detector missed', false: 'looks like a false R mark', noisy: 'noisy signal', burst: 'artefact: spikes too close together to be heartbeats' };
 function evDetail(e) {
@@ -1104,9 +1106,19 @@ function renderEvents() {
   let h = `<div class="who"><div class="name">${esc(S.rec.name)}</div><div class="dim">${d.beats.toLocaleString()} beats checked. These are places to look at, not diagnoses.</div></div><div class="chips">`;
   const count = {}, nReal = d.events.filter(e => e.verdict === 'real' || e.verdict === 'added').length, nRej = d.events.filter(e => e.verdict === 'reject').length;
   for (const e of d.events) if (evVisible(e)) count[e.type] = (count[e.type] || 0) + 1;
-  for (const k of EVTYPES) {
-    if (k === 'other' && !count[k]) continue;
-    h += `<button data-t="${k}" class="${EV.types.has(k) ? 'on' : ''}" style="border-color:${EVCOL[k]}">${d.names[k]} ${(count[k] || 0).toLocaleString()}</button>`;
+  // four groups instead of a dozen chips; "kinds" opens the full list for anyone who wants one kind only
+  for (const [name, kinds, col] of EVGROUPS) {
+    const n = kinds.reduce((t, k) => t + (count[k] || 0), 0), on = kinds.filter(k => EV.types.has(k)).length;
+    h += `<button data-g="${name}" class="${on === kinds.length ? 'on' : on ? 'part' : ''}" style="border-color:${col}" title="${kinds.map(k => d.names[k] + ' ' + (count[k] || 0).toLocaleString()).join('\n')}">${name} ${n.toLocaleString()}</button>`;
+  }
+  h += `<button id="evKinds" class="ghost" title="Choose single kinds">${EV.kindsOpen ? 'fewer' : 'kinds ...'}</button>`;
+  if (EV.kindsOpen) {
+    h += '<div class="kinds">';
+    for (const k of EVTYPES) {
+      if (!count[k]) continue;                    // kinds with nothing found are not offered
+      h += `<button data-t="${k}" class="${EV.types.has(k) ? 'on' : ''}" style="border-color:${EVCOL[k]}">${d.names[k]} ${(count[k] || 0).toLocaleString()}</button>`;
+    }
+    h += '</div>';
   }
   const cur = list[EV.cur];
   h += `</div><label class="dim" style="display:block">How much to list: <select id="evLevel"><option value="strict">Strict: only events that pass every check</option><option value="balanced">Balanced: hide likely artefacts</option><option value="all">Everything found, artefacts included</option></select></label>
@@ -1149,7 +1161,12 @@ function renderEvents() {
   }
   $('evPanel').scrollTop = panelTop;
   $('evPos').textContent = list.length ? `${EV.cur >= 0 ? EV.cur + 1 : '-'} of ${list.length.toLocaleString()}` : '';
-  for (const b of body.querySelectorAll('.chips button')) b.onclick = () => { EV.types.has(b.dataset.t) ? EV.types.delete(b.dataset.t) : EV.types.add(b.dataset.t); EV.cur = -1; renderEvents(); invalidate(); };
+  for (const b of body.querySelectorAll('.chips button[data-t]')) b.onclick = () => { EV.types.has(b.dataset.t) ? EV.types.delete(b.dataset.t) : EV.types.add(b.dataset.t); EV.cur = -1; renderEvents(); invalidate(); };
+  for (const b of body.querySelectorAll('.chips button[data-g]')) b.onclick = () => {
+    const kinds = EVGROUPS.find(g => g[0] === b.dataset.g)[1], all = kinds.every(k => EV.types.has(k));
+    for (const k of kinds) all ? EV.types.delete(k) : EV.types.add(k);
+    EV.cur = -1; renderEvents(); invalidate(); };
+  $('evKinds').onclick = () => { EV.kindsOpen = !EV.kindsOpen; renderEvents(); };
   $('evLevel').value = EV.level;
   $('evLevel').onchange = e => { EV.level = e.target.value; try { localStorage.setItem('evLevel', EV.level); } catch (x) { /* private mode */ } EV.cur = -1; renderEvents(); invalidate(); };
   $('evRem').onchange = e => { EV.showRemoved = e.target.checked; EV.cur = -1; renderEvents(); invalidate(); };
