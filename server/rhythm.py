@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import numpy as np
 from scipy import signal
+from scipy.ndimage import median_filter
 
 from . import store
 
@@ -198,62 +199,23 @@ def _unit(W: np.ndarray) -> np.ndarray:
     return Wc / np.maximum(np.linalg.norm(Wc, axis=-1, keepdims=True), 1e-12)
 
 
-def pvc_evidence(rec: str, ch: int, R: np.ndarray, sh: dict, exp: np.ndarray, k: np.ndarray) -> list[dict]:
-    """Which of the odd-shaped single beats (indices k into R) are premature ventricular beats?
-
-    A ventricular beat does not travel down the fast conduction system, so its QRS is WIDE as well as
-    differently shaped. That is the first requirement. The second is one of:
-      - it comes early, or the beat after it comes late (the rhythm is disturbed), or
-      - it has the same shape as wide early beats found at least FAMILY_MIN times in this recording
-        (the same ventricular focus firing again, this time not early: late-coupled or parasystolic).
-    A beat that is odd-shaped but not wide, or wide with nothing else, stays an "odd-shaped beat"."""
-    k = np.asarray(k, dtype=np.int64)
-    if k.size == 0:
-        return []
-    W, ok, fs = _qrs_windows(rec, ch, R[k])
-    width = _width_ms(W, fs)
-    usual = np.flatnonzero(sh["corr"] > 0.9)
-    pick = usual[np.linspace(0, usual.size - 1, min(usual.size, 300)).astype(int)] if usual.size else np.zeros(0, int)
-    Wn, okn, _ = _qrs_windows(rec, ch, R[pick])
-    normal = float(np.median(_width_ms(Wn[okn], fs))) if okn.sum() >= 10 else 0.0
-    wide = ok & (normal > 0) & (width >= PVC_WIDE * normal)
-    rr = R[k] - R[np.maximum(k - 1, 0)]
-    nxt = R[np.minimum(k + 1, R.size - 1)] - R[k]
-    ex = exp[np.clip(k - 1, 0, exp.size - 1)]
-    prem, late = rr < 0.9 * ex, nxt > 1.15 * ex
-    # shapes that recur among the wide early beats: one template per ventricular focus
-    U = _unit(W)
-    shifts = [int(s * fs / 1000) for s in range(-8, 9, 2)]
-    rolled = np.stack([np.roll(U, s, axis=1) for s in shifts])          # shift, beat, sample
-    tmpl, members = [], []
-    for j in np.flatnonzero(wide & prem):
-        if tmpl:
-            c = (rolled[:, j, :] @ np.array(tmpl).T).max(axis=0)
-            b = int(np.argmax(c))
-            if c[b] >= FAMILY:
-                members[b] += 1
-                continue
-        if len(tmpl) < 40:
-            tmpl.append(U[j])
-            members.append(1)
-    keep = [i for i, n in enumerate(members) if n >= FAMILY_MIN]
-    fam = np.zeros(k.size, int)
-    if keep:
-        T = np.array([tmpl[i] for i in keep])
-        C = np.einsum("sbn,tn->sbt", rolled, T).max(axis=0)               # beat, template
-        best = C.argmax(axis=1)
-        hit = C[np.arange(k.size), best] >= FAMILY
-        fam[hit] = np.array([members[i] for i in keep])[best[hit]]
-    out = []
-    for j in range(k.size):
-        out.append({"pvc": bool(wide[j] and (prem[j] or late[j] or fam[j] > 0)), "wide": bool(wide[j]),
-                    "width": round(float(width[j]), 1), "width_n": round(normal, 1), "prem": bool(prem[j]),
-                    "late": bool(late[j]), "family": int(fam[j])})
-    return out
-
-
 ALT_ALGO = 1
 ALT_SAME, ALT_UNLIKE, ALT_MIN = 0.80, 0.50, 8     # every second complex alike, neighbours unlike, at least this many complexes
+
+
+_CX: dict = {}
+
+
+def complexes(rec: str, ch: int):
+    """_complexes, kept for the next caller (the alternating search and the PVC search both need it)."""
+    if _CX.get("key") != (rec, ch):
+        _CX.clear()
+        _CX.update(key=(rec, ch), val=_complexes(rec, ch))
+    return _CX["val"]
+
+
+def forget_complexes() -> None:
+    _CX.clear()
 
 
 def _complexes(rec: str, ch: int):
@@ -308,7 +270,7 @@ def alternating(rec: str, ch: int) -> list[dict]:
     arrhythmia typical of CPVT), ventricular bigeminy, or a fast rhythm from above the ventricles in which
     every second beat is conducted abnormally. Each stretch carries the measurements that tell these
     apart as far as one lead allows; see the checks."""
-    got = _complexes(rec, ch)
+    got = complexes(rec, ch)
     if got is None:
         return []
     T, U, Wd, Pol, Ht, fs = got
@@ -394,6 +356,173 @@ def alternating_saved(rec: str, ch: int) -> list[dict]:
     path.parent.mkdir(exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"algo": ALT_ALGO, "ch": ch, "events": ev}))
+    store.swap(tmp, path)
+    return ev
+
+
+# ---- premature ventricular beats, found from the signal itself ----
+PVC_ALGO = 1
+PVC_NORMAL, PVC_ODD = 0.85, 0.60          # likeness to a normal shape: at least / at most
+PVC_WIDER = 1.2                           # at least this many times as wide as the normal QRS around it
+PVC_EARLY, PVC_PAUSE, PVC_STEP = 0.85, 1.10, 0.30   # comes early, the next beat comes late, and by this much more
+PVC_SWINGS = 3                            # a beat is one or two swings; a burst of muscle noise is many
+
+
+def _swings(u: np.ndarray) -> int:
+    p = 0.2 * float(np.ptp(u))
+    if not p > 0:
+        return 0
+    return len(signal.find_peaks(u, prominence=p)[0]) + len(signal.find_peaks(-u, prominence=p)[0])
+
+
+def _normal_shapes(T, U, Wd, Ht):
+    """For every complex: likeness to the normal QRS shapes of the two minutes it lies in (any shape that makes
+    up a quarter of them: posture changes the QRS), and the normal width and height there."""
+    n = T.size
+    corr, wn, hn, ok = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n, bool)
+    cuts = np.searchsorted(T, np.arange(0, T[-1] + SEG_S, SEG_S))
+    for a, b in zip(cuts[:-1], cuts[1:]):
+        if b - a < 20:
+            continue
+        P = U[a:b][np.linspace(0, b - a - 1, min(b - a, 300)).astype(int)].astype(np.float64)
+        C = P @ P.T
+        left, tl = np.ones(P.shape[0], bool), []
+        for _ in range(3):
+            nb = ((C >= 0.85) & left[None, :] & left[:, None]).sum(axis=1)
+            j = int(nb.argmax())
+            if nb[j] < 0.25 * P.shape[0]:
+                break
+            mem = (C[j] >= 0.85) & left
+            t = P[mem].mean(axis=0)
+            tl.append(t / max(float(np.linalg.norm(t)), 1e-12))
+            left &= ~mem
+        if not tl:
+            continue
+        c = (U[a:b].astype(np.float64) @ np.array(tl).T).max(axis=1)
+        corr[a:b] = c
+        nm = c >= PVC_NORMAL
+        if nm.sum() < 10:
+            continue
+        wn[a:b], hn[a:b], ok[a:b] = np.median(Wd[a:b][nm]), np.median(Ht[a:b][nm]), True
+    return corr, wn, hn, ok
+
+
+def pvcs(rec: str, ch: int) -> list[dict]:
+    """Premature ventricular beats, found from every complex in the signal rather than from the R marks
+    (which catch an odd complex only some of the time). A complex is called a PVC only when ALL of these hold:
+      - its shape is unlike the normal QRS around it, and it is wider;
+      - the beats either side of it are normal;
+      - it comes early and the next beat comes late (the pause a ventricular beat leaves);
+      - it is one clean deflection, not a burst of fast swings (muscle noise), and the signal around it is quiet.
+    An extra complex squeezed between two on-time beats is NOT called a PVC: in these recordings those are
+    nearly all bursts of noise. How often the same shape recurs is reported, and raises the confidence."""
+    got = complexes(rec, ch)
+    if got is None:
+        return []
+    T, U, Wd, Pol, Ht, fs = got
+    if T.size < 60:
+        return []
+    corr, wn, hn, ok = _normal_shapes(T, U, Wd, Ht)
+    norm, odd = ok & (corr >= PVC_NORMAL), ok & (corr < PVC_ODD)
+    d = np.diff(T)
+    nn = norm[:-1] & norm[1:] & (d < 0.4)
+    if nn.sum() < 30:
+        return []
+    m = np.interp(T, T[:-1][nn], median_filter(d[nn], size=15, mode="nearest"))     # the sinus interval at each complex
+    i = np.flatnonzero(odd[1:-1]) + 1
+    if i.size == 0:
+        return []
+    unsure = T[ok & ~norm]
+    near = np.searchsorted(unsure, T[i] + 1.0) - np.searchsorted(unsure, T[i] - 1.0)   # other non-normal complexes within a second
+    c, nx = (T[i] - T[i - 1]) / m[i], (T[i + 1] - T[i]) / m[i]
+    w, h = Wd[i] / np.maximum(wn[i], 1e-9), Ht[i] / np.maximum(hn[i], 1e-12)
+    base = norm[i - 1] & norm[i + 1] & (w >= PVC_WIDER) & (h >= 0.5) & (h <= 3.0) & (near <= 3) & (c * m[i] >= 0.045)
+    keep = base & (c <= PVC_EARLY) & (nx >= PVC_PAUSE) & (nx - c >= PVC_STEP)
+    rest = i[base & ~keep & (c > PVC_EARLY) & (c < 1.3) & (nx >= 1.2)]   # wide, odd and followed by a pause, but not early itself: judged by shape below
+    i, c, nx, w, h = i[keep], c[keep], nx[keep], w[keep], h[keep]
+    if i.size == 0:
+        return []
+    # one clean deflection: few swings in the complex itself and in the stretch up to the next beat
+    meta = store.get_meta(rec)
+    x = store.raw(rec, ch, meta)
+    sos = signal.butter(2, [3, min(150, fs * 0.45)], "bp", fs=fs, output="sos")
+    sw = np.zeros(i.size, int)
+    for q, j in enumerate(i):
+        s0 = max(0, int((T[j] - 0.5) * fs))
+        seg = signal.sosfiltfilt(sos, np.nan_to_num(np.asarray(x[s0:int((T[j] + 0.5) * fs)], dtype=np.float64)))
+        k = int(round(T[j] * fs)) - s0
+        a = k - int(min(0.040, 0.6 * (T[j] - T[j - 1])) * fs)
+        b = k + int(min(0.100, 0.8 * (T[j + 1] - T[j])) * fs)
+        sw[q] = max(_swings(U[j].astype(np.float64)), _swings(seg[max(a, 0):b]))
+    def swings_at(j):
+        s0 = max(0, int((T[j] - 0.5) * fs))
+        seg = signal.sosfiltfilt(sos, np.nan_to_num(np.asarray(x[s0:int((T[j] + 0.5) * fs)], dtype=np.float64)))
+        k = int(round(T[j] * fs)) - s0
+        a = k - int(min(0.040, 0.6 * (T[j] - T[j - 1])) * fs)
+        b = k + int(min(0.100, 0.8 * (T[j + 1] - T[j])) * fs)
+        return max(_swings(U[j].astype(np.float64)), _swings(seg[max(a, 0):b]))
+
+    good = sw <= PVC_SWINGS + 1                       # the longer window may add the T wave as one more swing
+    i, c, nx, w, h, sw = i[good], c[good], nx[good], w[good], h[good], sw[good]
+    # how often each shape recurs
+    tm, mem = [], []
+    for q, j in enumerate(i):
+        u = U[j].astype(np.float64)
+        if tm:
+            cc = np.array(tm) @ u
+            b = int(cc.argmax())
+            if cc[b] >= FAMILY:
+                mem[b].append(q)
+                continue
+        tm.append(u)
+        mem.append([q])
+    fam = np.zeros(i.size, int)
+    for g in mem:
+        fam[g] = len(g)
+    # the same focus firing late: a wide odd beat with a pause after it that is not early itself, but has the shape of early ones seen FAMILY_MIN times
+    late = []
+    big = [b for b, g in enumerate(mem) if len(g) >= FAMILY_MIN]
+    if big and rest.size:
+        cc = U[rest].astype(np.float64) @ np.array([tm[b] for b in big]).T
+        best = cc.argmax(axis=1)
+        for r in np.flatnonzero(cc.max(axis=1) >= FAMILY):
+            j = int(rest[r])
+            s_ = swings_at(j)
+            if s_ <= PVC_SWINGS:
+                late.append((j, len(mem[big[int(best[r])]]), s_))
+    out = []
+    for j, n_fam, s_ in late:
+        out.append({"t": float(T[j]), "t1": float(T[j]), "type": "pvc", "beats": 1,
+                    "rr": float((T[j] - T[j - 1]) * 1000), "exp": float(m[j] * 1000),
+                    "pv": {"width": round(float(Wd[j]), 1), "width_n": round(float(wn[j]), 1), "early": round(float((T[j] - T[j - 1]) / m[j]), 2),
+                           "next": round(float((T[j + 1] - T[j]) / m[j]), 2), "next_ms": round(float((T[j + 1] - T[j]) * 1000), 1),
+                           "family": int(n_fam) + 1, "swings": int(s_), "flip": bool(Pol[j] != Pol[j - 1]), "ontime": True,
+                           "height": round(float(Ht[j] / max(hn[j], 1e-12)), 2), "unlike": round(float(corr[j]), 2)}})
+    for q, j in enumerate(i):
+        out.append({"t": float(T[j]), "t1": float(T[j]), "type": "pvc", "beats": 1,
+                    "rr": float((T[j] - T[j - 1]) * 1000), "exp": float(m[j] * 1000),
+                    "pv": {"width": round(float(Wd[j]), 1), "width_n": round(float(wn[j]), 1), "early": round(float(c[q]), 2),
+                           "next": round(float(nx[q]), 2), "next_ms": round(float((T[j + 1] - T[j]) * 1000), 1),
+                           "family": int(fam[q]), "swings": int(sw[q]), "flip": bool(Pol[j] != Pol[j - 1]),
+                           "height": round(float(h[q]), 2), "unlike": round(float(corr[j]), 2)}})
+    out.sort(key=lambda e: e["t"])
+    return out
+
+
+def pvcs_saved(rec: str, ch: int) -> list[dict]:
+    """pvcs(), kept in the recording's analysis folder (it reads the whole signal)."""
+    import json
+    path = store.rec_dir(rec) / "analysis" / "pvc.json"
+    try:
+        got = json.loads(path.read_text())
+        if got.get("algo") == PVC_ALGO and got.get("ch") == ch:
+            return got["events"]
+    except (OSError, ValueError, KeyError):
+        pass
+    ev = pvcs(rec, ch)
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"algo": PVC_ALGO, "ch": ch, "events": ev}))
     store.swap(tmp, path)
     return ev
 

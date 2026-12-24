@@ -38,7 +38,7 @@ IRREG, IRREG_N = 0.12, 20
 GAP_S = 1.0
 BURST_MS, BURST_GAPS, BIG = 30.0, 2, 1.6     # spikes closer than this, at least this many times; 'big' = x normal R
 MAX_LIST = 20000
-ALGO = 21                 # raise whenever the rules or checks change, so stored results are recalculated
+ALGO = 22                 # raise whenever the rules or checks change, so stored results are recalculated
 NAMES = {"pause": "Pause / dropped beat", "early": "Early beat", "run": "Fast run", "irregular": "Irregular stretch",
          "gap": "No beats found", "other": "Other", **rhythm.NAMES}
 V = rhythm.VTYPES
@@ -230,23 +230,21 @@ def _check(rec: str, ch: int, ev: list[dict], R: np.ndarray) -> None:
                     else f"faster than this animal's heart rate 95% of the time (above {hr_top:.0f} bpm)")])
             if e["type"] == "pvc":
                 p = e["pv"]
-                e["prem"] = p["prem"]
-                checks.append([True, f"QRS is wide: {p['width']:.0f} ms against {p['width_n']:.0f} ms for this animal's normal beats (a beat that starts in the ventricle spreads slowly)"])
-                if p["prem"]:
-                    checks.append([True, f"Comes early ({e['rr']:.0f} ms after the beat before, {e['exp']:.0f} expected)" + (", and the next beat comes late: a compensatory pause" if p["late"] else "")])
-                elif p["late"]:
-                    checks.append([True, f"Not early itself ({e['rr']:.0f} ms, {e['exp']:.0f} expected), but the next beat comes late after it"])
-                if p["family"]:
-                    checks.append([True, f"Same shape as {p['family']} wide early beats elsewhere in this recording: one ventricular focus firing repeatedly"])
-                if not p["prem"] and not p["late"]:
-                    checks.append([False, f"Not early ({e['rr']:.0f} ms after the beat before, {e['exp']:.0f} expected) and no pause after it: called a PVC on shape and width alone. Late-coupled or independent (parasystolic) firing, or a fusion beat"])
+                e["prem"] = True
+                checks.append([True, f"QRS is wide: {p['width']:.0f} ms against {p['width_n']:.0f} ms for the normal beats around it (a beat that starts in the ventricle spreads slowly)"
+                               + ("; its main deflection points the other way" if p["flip"] else "")])
+                e["prem"] = not p.get("ontime")
+                checks.append([False, f"Not early ({e['rr']:.0f} ms after the beat before, {e['exp']:.0f} expected): but the next beat comes late after it ({p['next_ms']:.0f} ms), and it is wide with the shape of this animal's early ventricular beats: the same focus firing late"] if p.get("ontime")
+                              else [True, f"Comes early ({e['rr']:.0f} ms after the beat before, {e['exp']:.0f} expected) and the next beat comes late ({p['next_ms']:.0f} ms): the pause a ventricular beat leaves"])
+                checks.append([p["swings"] <= rhythm.PVC_SWINGS, "The beats either side of it are normal, and it is one clean deflection, not a burst of fast swings" if p["swings"] <= rhythm.PVC_SWINGS
+                               else "The beats either side of it are normal, but the signal around it is not quite clean (some fast swings): could be noise"])
+                checks.append([p["family"] >= rhythm.FAMILY_MIN, f"Same shape as {p['family'] - 1} other early wide beats in this recording: one ventricular focus firing repeatedly" if p["family"] >= rhythm.FAMILY_MIN
+                               else "Its shape is seen only here in this recording: a one-off, less certain than a shape that recurs" if p["family"] == 1
+                               else "Its shape is seen only twice in this recording: less certain than a shape that recurs often"])
             if e["type"] == "vbeat":
-                if e.get("pv"):
-                    p = e["pv"]
-                    checks.append([False, f"QRS is not wide ({p['width']:.0f} ms; normal {p['width_n']:.0f} ms): a ventricular beat would be" if not p["wide"]
-                                   else f"QRS is wide ({p['width']:.0f} ms; normal {p['width_n']:.0f} ms) but the timing is undisturbed and the shape does not recur: could be artefact"])
                 e["prem"] = bool(e["rr"] < 0.9 * e["exp"])
-                checks.append([e["prem"], f"Comes early ({e['rr']:.0f} ms after the beat before, {e['exp']:.0f} expected), as a ventricular ectopic beat does" if e["prem"]
+                checks.append([False, "Odd-shaped, but not a clear premature ventricular beat: it is not both wide, early and followed by a pause with normal beats either side"])
+                checks.append([e["prem"], f"Comes early ({e['rr']:.0f} ms after the beat before, {e['exp']:.0f} expected)" if e["prem"]
                                else f"Not early ({e['rr']:.0f} ms after the beat before, {e['exp']:.0f} expected): ventricular ectopic beats normally come early"])
             if e.get("squeezed"):
                 checks.append([False, "Squeezed between two normal beats that keep perfect time: almost always a noise spike marked as a beat"])
@@ -295,8 +293,14 @@ def _confidence(e: dict) -> int:
         c -= 15
     if moving and odd:
         c -= 20                                   # an odd-shaped complex while moving is usually movement
-    if e["type"] == "vbeat" and not e.get("prem", True) and not e.get("through"):
-        c -= 30
+    if e["type"] == "vbeat":
+        c -= 30 if e.get("prem") else 45          # odd-shaped only: never in the strict or balanced list
+    if e["type"] == "pvc" and e.get("pv", {}).get("family", 9) < rhythm.FAMILY_MIN:
+        c -= 20                                   # a shape that does not recur: balanced list, not strict
+    if e["type"] == "pvc" and e.get("pv", {}).get("ontime"):
+        c -= 15 - (25 if e.get("through") else 0)  # by shape, not timing: balanced list (the generic "timing unchanged" penalty is not added on top)
+    if e["type"] == "pvc" and e.get("pv", {}).get("swings", 0) > rhythm.PVC_SWINGS:
+        c -= 15                                   # not quite one clean deflection
     if e.get("squeezed"):
         c -= 35
     if e["type"] == "af" and e.get("p_weak"):
@@ -347,23 +351,17 @@ def _calc(rec: str, sources=None, ch: int | None = None) -> dict:
         early = np.array([e["t"] for e in ev if e["type"] == "early"])
         exp_s = median_filter(np.diff(R), size=11, mode="nearest")
         vs = rhythm.ventricular(R, sh, exp_s)
-        single = [v for v in vs if v["type"] == "vbeat"]
-        if single and len(single) <= MAX_LIST:
-            # which odd-shaped beats are ventricular beats proper: wide, and early or of a recurring shape
-            for v, p in zip(single, rhythm.pvc_evidence(rec, ch, R, sh, exp_s, np.searchsorted(R, [v["t"] - 1e-4 for v in single]))):
-                v["pv"] = p
-                if p["pvc"]:
-                    v["type"] = "pvc"
-        drop = set()
+        # premature ventricular beats come from the signal itself (every complex, not only the marked beats).
+        # An odd-shaped marked beat that is not one of them stays an "odd-shaped beat".
+        pv = [dict(v) for v in rhythm.pvcs_saved(rec, ch)]
+        pt = np.array([v["t"] for v in pv])
+        hit = lambda t: bool(pt.size) and float(np.abs(pt - t).min()) < 0.015
+        ev = [e for e in ev if not (e["type"] == "early" and hit(e["t"]))]      # listed once, as a PVC
         for v in vs:
-            same = np.flatnonzero(np.abs(early - v["t"]) < 0.005) if early.size and v["type"] in ("vbeat", "pvc") else ()
-            if len(same) and v["type"] == "vbeat":
-                continue                          # stays listed as an early beat (its shape is reported there)
-            if len(same):
-                drop.add(round(float(early[same[0]]), 6))    # a ventricular beat, not just "early": listed once, as a PVC
+            if v["type"] == "vbeat" and (hit(v["t"]) or (early.size and float(np.abs(early - v["t"]).min()) < 0.005)):
+                continue                          # the PVC itself, or already listed as an early beat (its shape is reported there)
             ev.append(v)
-        if drop:
-            ev = [e for e in ev if not (e["type"] == "early" and round(e["t"], 6) in drop)]
+        ev += pv
         # stretches where the QRS changes on every beat, found from the signal itself. What the beat-by-beat
         # search listed inside such a stretch (single PVCs, couplets, "irregular", ...) is the same thing seen
         # piecemeal, so it is folded into the stretch.
@@ -380,6 +378,7 @@ def _calc(rec: str, sources=None, ch: int | None = None) -> dict:
                     keep.append(e)
             ev = keep + alts
         ev.sort(key=lambda e: e["t"])
+        rhythm.forget_complexes()
     total = len(ev)
     counts: dict = {}
     if total <= MAX_LIST:
