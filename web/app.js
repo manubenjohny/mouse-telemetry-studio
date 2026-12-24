@@ -1114,6 +1114,7 @@ function renderEvents() {
     <div class="dim note">Your review so far: ${nReal.toLocaleString()} confirmed or added, ${nRej.toLocaleString()} removed.</div>
     <div class="row"><button id="evPrev">Previous [</button><button id="evNext" class="accent">Next ]</button><span class="dim" id="evPos" style="align-self:center"></span></div>
     <div class="row evgo"><label for="evGoN">Go to event number</label><input type="number" id="evGoN" min="1" max="${evFiltered().length}" placeholder="1 to ${evFiltered().length.toLocaleString()}"><button id="evGoBtn" class="accent">Go</button></div>`;
+  h += '\u0001LIST\u0001';
   if (cur) {
     h += `<div class="status ${cur.verdict === 'reject' ? 'err' : cur.verdict ? 'ok' : ''}" style="flex-wrap:wrap"><i style="background:${EVCOL[cur.type]}"></i><span style="flex:1 0 60%"><b>${d.names[cur.type]}</b> at ${fmtTime(cur.t, 100)}: ${esc(evDetail(cur))}${cur.verdict === 'real' ? '. You confirmed this.' : cur.verdict === 'reject' ? '. You removed this.' : ''}${cur.conf === undefined || cur.verdict === 'added' ? '' : `<br><b>Confidence ${cur.conf} of 100</b>`}${(cur.checks || []).map(c => `<br>${c[0] ? '\u2713' : '\u2717'} ${esc(c[1])}`).join('')}</span>`
       + (cur.verdict === 'added' ? '<button id="evClear" class="danger">Delete this added event</button>'
@@ -1121,18 +1122,32 @@ function renderEvents() {
   }
   h += `<h4>Add one the list missed</h4><div class="dim note">Put the cursor on it, or select the area (A, then drag), then:</div>
     <div class="row"><select id="evAddType">${EVTYPES.filter(k => k !== 'gap').map(k => `<option value="${k}">${d.names[k]}</option>`).join('')}</select><input type="text" id="evAddNote" maxlength="200" placeholder="Note (optional)"><button id="evAdd">Add here</button></div>
-    <h4>Events</h4><div id="evList">`;
+`;
+  let lh = `<div id="evList">`;
   const max = 600, from = Math.max(0, Math.min(EV.cur - 100, list.length - max));
-  if (!list.length) h += '<div class="dim note">Nothing of the selected kinds was found.</div>';
-  if (from > 0) h += `<div class="dim note">${from.toLocaleString()} earlier events not listed; use Previous.</div>`;
+  if (!list.length) lh += '<div class="dim note">Nothing of the selected kinds was found.</div>';
+  if (from > 0) lh += `<div class="dim note">${from.toLocaleString()} earlier events not listed; use Previous.</div>`;
   list.slice(from, from + max).forEach((e, j) => {
     const i = from + j;
     const tag = e.verdict === 'real' ? ' \u2713' : e.verdict === 'added' ? ' +' : e.verdict === 'reject' ? ' (removed)' : '';
-    h += `<div class="ev ${(e.flag && !e.verdict) || e.verdict === 'reject' ? 'flagged' : ''} ${i === EV.cur ? 'cur' : ''}" data-i="${i}" style="border-left-color:${i === EV.cur ? '' : EVCOL[e.type]}"><span class="tm">${fmtTime(e.t, 100)}</span><b>${d.names[e.type]}${tag}</b><small>${esc(evDetail(e))}</small></div>`;
+    lh += `<div class="ev ${(e.flag && !e.verdict) || e.verdict === 'reject' ? 'flagged' : ''} ${i === EV.cur ? 'cur' : ''}" data-i="${i}" style="border-left-color:${i === EV.cur ? '' : EVCOL[e.type]}"><span class="tm">${fmtTime(e.t, 100)}</span><b>${d.names[e.type]}${tag}</b><small>${esc(evDetail(e))}</small></div>`;
   });
-  if (from + max < list.length) h += `<div class="dim note">${(list.length - from - max).toLocaleString()} later events not listed; use Next.</div>`;
-  h += `</div><div class="dim note">Beyond timing, three things are read from the signal itself. <b>Ventricular beats</b>: every QRS is compared with the normal QRS of the two minutes around it; unlike ones are grouped into single beats, couplets, bigeminy and runs, and a run is called monomorphic, polymorphic or bidirectional (the CPVT pattern). <b>AV block</b>: in each pause the normal P wave is searched for; a P wave with no QRS after it is AV block, none is a sinus pause. <b>Atrial fibrillation</b>: an irregular stretch counts only if the intervals vary at random and averaging the beats leaves no P wave. </div><div class="dim note">How they are found: each beat-to-beat interval is compared with the median of the 11 around it. Pause: at least ${d.rules.pause} times longer. Early beat: at most ${d.rules.early} times as long, followed by a longer one. Fast run: ${d.rules.run_min} or more beats in a row at least ${Math.round((1 / d.rules.run - 1) * 100)}% faster than the surrounding 100 beats, starting suddenly from one beat to the next (a gradual speeding-up is normal and is not listed). Irregular stretch: intervals keep changing beat to beat. Before an early beat or fast run is listed it is checked for artefact: if it sits in a cluster of large spikes less than 30 ms apart (too fast for heart muscle to re-activate), it is set aside. Each event also reports its QRS shape against the normal beats, any oversized spike, and whether the animal was moving.</div><div class="row"><button id="evCsv">Download events and my verdicts (CSV)</button></div>`;
-  body.innerHTML = h;
+  if (from + max < list.length) lh += `<div class="dim note">${(list.length - from - max).toLocaleString()} later events not listed; use Next.</div>`;
+  lh += '</div>';
+  h += `<div class="dim note">Beyond timing, three things are read from the signal itself. <b>Ventricular beats</b>: every QRS is compared with the normal QRS of the two minutes around it; unlike ones are grouped into single beats, couplets, bigeminy and runs, and a run is called monomorphic, polymorphic or bidirectional (the CPVT pattern). <b>AV block</b>: in each pause the normal P wave is searched for; a P wave with no QRS after it is AV block, none is a sinus pause. <b>Atrial fibrillation</b>: an irregular stretch counts only if the intervals vary at random and averaging the beats leaves no P wave. </div><div class="dim note">How they are found: each beat-to-beat interval is compared with the median of the 11 around it. Pause: at least ${d.rules.pause} times longer. Early beat: at most ${d.rules.early} times as long, followed by a longer one. Fast run: ${d.rules.run_min} or more beats in a row at least ${Math.round((1 / d.rules.run - 1) * 100)}% faster than the surrounding 100 beats, starting suddenly from one beat to the next (a gradual speeding-up is normal and is not listed). Irregular stretch: intervals keep changing beat to beat. Before an early beat or fast run is listed it is checked for artefact: if it sits in a cluster of large spikes less than 30 ms apart (too fast for heart muscle to re-activate), it is set aside. Each event also reports its QRS shape against the normal beats, any oversized spike, and whether the animal was moving.</div><div class="row"><button id="evCsv">Download events and my verdicts (CSV)</button></div>`;
+  // keep the list where it is: the row that was clicked stays under the pointer, a row reached by Next / Go is brought into view
+  const oldList = $('evList'), oldRow = oldList && oldList.querySelector(`.ev[data-i="${EV.cur}"]`);
+  const keep = oldRow ? oldRow.offsetTop - oldList.scrollTop : null, panelTop = $('evPanel').scrollTop;
+  body.innerHTML = h.replace('\u0001LIST\u0001', lh);
+  const newList = $('evList'), newRow = newList.querySelector('.ev.cur');
+  if (newRow) {
+    const top = newRow.offsetTop, bottom = top + newRow.offsetHeight, H = newList.clientHeight;
+    let st = keep !== null && keep > -newRow.offsetHeight && keep < H ? top - keep : top - H / 3;
+    if (top < st) st = top;                              // never leave the chosen row cut off
+    if (bottom > st + H) st = bottom - H;
+    newList.scrollTop = st;
+  }
+  $('evPanel').scrollTop = panelTop;
   $('evPos').textContent = list.length ? `${EV.cur >= 0 ? EV.cur + 1 : '-'} of ${list.length.toLocaleString()}` : '';
   for (const b of body.querySelectorAll('.chips button')) b.onclick = () => { EV.types.has(b.dataset.t) ? EV.types.delete(b.dataset.t) : EV.types.add(b.dataset.t); EV.cur = -1; renderEvents(); invalidate(); };
   $('evLevel').value = EV.level;
@@ -1146,7 +1161,6 @@ function renderEvents() {
   $('evGoBtn').onclick = evGo;
   $('evGoN').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') evGo(); };
   for (const el of body.querySelectorAll('.ev')) el.onclick = () => gotoEvent(+el.dataset.i);
-  const curEl = body.querySelector('.ev.cur'); if (curEl && EV.scroll) curEl.scrollIntoView({ block: 'nearest' });
   EV.scroll = false;
 }
 function gotoEvent(i) {
@@ -1158,7 +1172,6 @@ function gotoEvent(i) {
   const sp = Math.max(need + 12 * e.exp / 1000, 1.2), free = Math.max(0.3, 1 - $('evPanel').offsetWidth / S.W);
   S.cursorT = e.t; setView(mid - sp * free / 2, mid - sp * free / 2 + sp);
   renderEvents();
-  $('evPanel').scrollTop = 0;
 }
 function stepEvent(dir) {
   if (!EV.data) { toggleEvents(true); return; }

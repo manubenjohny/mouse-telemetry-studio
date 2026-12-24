@@ -314,3 +314,4 @@ header { flex-wrap: nowrap; } header .brand { white-space: nowrap; } header > bu
 #recSel { min-width: 0; flex: 0 1 300px; } #projSel { flex: 0 1 150px; min-width: 0; }
 @media (max-width: 1100px) { header .brand { display: none; } #jumpBox { width: 150px; } }
 .selhint { font-size: 12px; }
+#evList { position: relative; max-height: 34vh; min-height: 120px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; background: var(--bg); }

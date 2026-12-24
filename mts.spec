@@ -13,4 +13,4 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Mouse Telemetry Studi
 coll = COLLECT(exe, a.binaries, a.datas, name="Mouse Telemetry Studio", upx=False)
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="Mouse Telemetry Studio.app", bundle_identifier="org.mousetelemetrystudio.app",
-                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "0.9.8"})
+                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "0.9.9"})
