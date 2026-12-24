@@ -1029,8 +1029,8 @@ function togglePanel(show) {
 
 // ---------- rhythm events (possible arrhythmias) ----------
 const EV = { data: null, seq: 0, types: null, level: (() => { try { return localStorage.getItem('evLevel') || 'balanced'; } catch (e) { return 'balanced'; } })(), showRemoved: false, cur: -1, shown: [] };
-const EVCOL = { vrun: '#b0005a', bigeminy: '#c2410c', couplet: '#a16207', vbeat: '#6b7280', avblock: '#0e7490', af: '#4d7c0f', pause: '#d7263d', early: '#e07b00', run: '#7b2fbf', irregular: '#1d4ed8', gap: '#8c98a6', other: '#0a7f6b' };
-const EVTYPES = ['vrun', 'bigeminy', 'couplet', 'vbeat', 'avblock', 'pause', 'af', 'early', 'run', 'irregular', 'gap', 'other'];
+const EVCOL = { vrun: '#b0005a', bigeminy: '#c2410c', couplet: '#a16207', pvc: '#db2777', vbeat: '#6b7280', avblock: '#0e7490', af: '#4d7c0f', pause: '#d7263d', early: '#e07b00', run: '#7b2fbf', irregular: '#1d4ed8', gap: '#8c98a6', other: '#0a7f6b' };
+const EVTYPES = ['vrun', 'bigeminy', 'couplet', 'pvc', 'vbeat', 'avblock', 'pause', 'af', 'early', 'run', 'irregular', 'gap', 'other'];
 const FLAG = { missed: 'looks like a beat the detector missed', false: 'looks like a false R mark', noisy: 'noisy signal', burst: 'artefact: spikes too close together to be heartbeats' };
 function evDetail(e) {
   if (e.verdict === 'added') return 'added by you' + (e.t1 > e.t ? `, ${((e.t1 - e.t) * 1000).toFixed(0)} ms` : '') + (e.note ? ` - ${e.note}` : '');
@@ -1039,6 +1039,7 @@ function evDetail(e) {
     : e.type === 'vrun' ? `${e.beats} odd-shaped beats in a row at ${(60000 / e.rr).toFixed(0)} bpm${e.form ? ', ' + e.form : ''}`
     : e.type === 'couplet' ? 'two odd-shaped beats in a row'
     : e.type === 'bigeminy' ? `every second beat odd-shaped, ${e.beats} times`
+    : e.type === 'pvc' ? `wide QRS (${e.pv ? e.pv.width.toFixed(0) + ' ms, normal ' + e.pv.width_n.toFixed(0) : 'unlike the normal beats'}); came after ${e.rr.toFixed(0)} ms, ${e.exp.toFixed(0)} expected${e.pv && e.pv.family ? '; shape seen ' + e.pv.family + ' times' : ''}`
     : e.type === 'vbeat' ? `QRS unlike the normal beats; came after ${e.rr.toFixed(0)} ms, ${e.exp.toFixed(0)} expected`
     : e.type === 'avblock' ? `${e.np} P wave${e.np > 1 ? 's' : ''} with no QRS${e.block ? ', ' + e.block : ''}; ${e.rr.toFixed(0)} ms between beats, ${e.exp.toFixed(0)} expected`
     : e.type === 'af' ? `${e.beats} beats, ${(e.t1 - e.t).toFixed(1)} s, irregular with no P wave`
@@ -1090,7 +1091,7 @@ async function loadEvents() {
     const d = await api(`/api/rec/${rec.id}/events`);
     if (seq !== EV.seq || rec !== S.rec) return;
     EV.data = d; EV.cur = -1;
-    if (!EV.types) EV.types = new Set(['vrun', 'bigeminy', 'couplet', 'avblock', 'af', 'pause', 'early', 'run']);
+    if (!EV.types) EV.types = new Set(['vrun', 'bigeminy', 'couplet', 'pvc', 'avblock', 'af', 'pause', 'early', 'run']);
     renderEvents(); invalidate();
   } catch (e) { if (seq === EV.seq) body.innerHTML = `<div class="status err"><i></i><span>${esc(e.message)}</span></div>`; }
 }
@@ -1172,14 +1173,14 @@ function toggleEvents(show) {
 
 // ---------- rhythm events entered by hand: D (or "+ Event"), then the number of the kind ----------
 const MY = { list: [], last: null, range: null };
-const MYNAMES = { vbeat: 'Ventricular beat (PVC)', couplet: 'Ventricular couplet', bigeminy: 'Bigeminy', vrun: 'Ventricular run (VT)', avblock: 'AV block',
+const MYNAMES = { pvc: 'Ventricular beat (PVC)', couplet: 'Ventricular couplet', bigeminy: 'Bigeminy', vrun: 'Ventricular run (VT)', avblock: 'AV block',
   pause: 'Pause / dropped beat', af: 'Atrial fibrillation', early: 'Early beat (atrial)', run: 'Fast run (SVT)', other: 'Other' };
 const MYTYPES = Object.keys(MYNAMES);
 async function loadMine() {
   const rec = S.rec;
   try { const d = await api(`/api/rec/${rec.id}/events/mine`); if (rec === S.rec) { MY.list = d.events; invalidate(); } } catch (e) { /* an older program: nothing to show */ }
 }
-const MYWORDS = { vbeat: 'pvc vpc vpb ventricular beat premature ectopic', couplet: 'couplet pair', bigeminy: 'bigeminy bigeminal', vrun: 'vt vtach ventricular run tachycardia nsvt salvo triplet',
+const MYWORDS = { pvc: 'pvc vpc vpb ventricular beat premature ectopic', couplet: 'couplet pair', bigeminy: 'bigeminy bigeminal', vrun: 'vt vtach ventricular run tachycardia nsvt salvo triplet',
   avblock: 'av block avb heart block wenckebach mobitz dropped p', pause: 'pause dropped beat sinus arrest', af: 'af afib atrial fibrillation', early: 'early pac apc atrial premature', run: 'fast run svt supraventricular tachycardia', other: 'other' };
 function closeQuick() { const q = $('evQuick'); if (q) q.hidden = true; MY.range = null; }
 // what was typed -> [kind, note]. "pvc" -> PVC; "vt, after pause" -> VT with a note; anything unknown -> Other, with the text kept as the note
@@ -1206,7 +1207,7 @@ function openQuick() {
     <input type="text" id="qxText" maxlength="200" autocomplete="off" placeholder="Type what it is and press Enter: pvc, vt, av block, pause ... or your own words">
     <div id="qxSays" class="dim"></div>
     <div class="qgrid">${MYTYPES.map(k => `<button data-k="${k}" class="${k === MY.last ? 'last' : ''}" style="border-left-color:${EVCOL[k]}">${MYNAMES[k]}</button>`).join('')}</div>
-    ${here.map((e, i) => `<div class="qhere"><span>Already entered here: <b>${MYNAMES[e.type] || e.type}</b>${e.note ? ' - ' + esc(e.note) : ''}</span><button data-del="${i}" class="danger">Delete</button></div>`).join('')}
+    ${here.map((e, i) => `<div class="qhere"><span>Already entered here: <b>${MYNAMES[e.type] || (e.type === 'vbeat' ? MYNAMES.pvc : e.type)}</b>${e.note ? ' - ' + esc(e.note) : ''}</span><button data-del="${i}" class="danger">Delete</button></div>`).join('')}
     <div class="dim">Add a note after a comma: "vt, after the pause". ${d > 0 ? '' : 'To cover a stretch, select it first (A and drag, or Shift+drag). '}${MY.last ? 'Enter on an empty box repeats "' + MYNAMES[MY.last] + '". ' : ''}Esc closes.</div>`;
   q.hidden = false;
   const box = $('qxText'), says = () => {
@@ -1571,7 +1572,7 @@ function draw() {
       const xa = tToX(e.t), xb = Math.max(xa + 3, tToX(e.t1));
       g.fillStyle = EVCOL[e.type] || EVCOL.other; g.globalAlpha = 0.12; g.fillRect(xa, A.y, xb - xa, A.h);
       g.globalAlpha = 1; g.fillRect(xa, A.y + A.h - 4, xb - xa, 4); g.fillRect(xa, A.y, 2, A.h);
-      if (sp < 120) { g.textAlign = 'left'; g.fillText('+ ' + (e.type === 'other' && e.note ? e.note.slice(0, 50) : (MYNAMES[e.type] || e.type) + (e.note ? ': ' + e.note.slice(0, 40) : '')), Math.max(xa, 4) + 5, A.y + A.h - 60); }
+      if (sp < 120) { g.textAlign = 'left'; g.fillText('+ ' + (e.type === 'other' && e.note ? e.note.slice(0, 50) : (MYNAMES[e.type] || (e.type === 'vbeat' ? MYNAMES.pvc : e.type)) + (e.note ? ': ' + e.note.slice(0, 40) : '')), Math.max(xa, 4) + 5, A.y + A.h - 60); }
     }
   }
   // rhythm events in view (while the Arrhythmias panel is open)

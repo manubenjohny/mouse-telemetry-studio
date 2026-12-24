@@ -38,8 +38,10 @@ SEG_S = 120.0                 # the "normal" QRS is taken from this much signal 
 ODD = 0.70                    # QRS correlation below this = odd-shaped
 SAME, UNLIKE = 0.80, 0.50     # beat-to-beat likeness within a run
 NAMES = {"vrun": "Ventricular run (VT)", "couplet": "Ventricular couplet", "bigeminy": "Bigeminy",
-         "vbeat": "Odd-shaped beat", "avblock": "AV block", "af": "Possible atrial fibrillation"}
-VTYPES = ("vrun", "couplet", "bigeminy", "vbeat")
+         "pvc": "Ventricular beat (PVC)", "vbeat": "Odd-shaped beat", "avblock": "AV block", "af": "Possible atrial fibrillation"}
+VTYPES = ("vrun", "couplet", "bigeminy", "pvc", "vbeat")
+PVC_WIDE = 1.5                # a ventricular QRS is at least this many times as wide as the animal's normal one
+FAMILY, FAMILY_MIN = 0.85, 3  # beats this alike are one shape; a shape seen this often (early and wide) is a ventricular focus
 
 
 def _ncorr(W: np.ndarray, t: np.ndarray) -> np.ndarray:
@@ -164,6 +166,90 @@ def ventricular(R: np.ndarray, sh: dict, exp: np.ndarray) -> list[dict]:
             ev.append({"t": float(R[k]), "t1": float(R[k]), "type": "vbeat", "beats": 1,
                        "rr": float((R[k] - R[k - 1]) * 1000), "exp": float(exp[min(k - 1, exp.size - 1)] * 1000)})
     return ev
+
+
+def _qrs_windows(rec: str, ch: int, times: np.ndarray):
+    """The signal from 40 ms before to 60 ms after each given R mark (3-250 Hz), one row per beat."""
+    meta = store.get_meta(rec)
+    fs = meta["channels"][ch]["fs"]
+    x = store.raw(rec, ch, meta)
+    sos = signal.butter(2, [3, min(250, fs * 0.45)], "bp", fs=fs, output="sos")
+    pad, pre, post = int(0.25 * fs), int(0.040 * fs), int(0.060 * fs)
+    W = np.zeros((times.size, pre + post))
+    ok = np.zeros(times.size, bool)
+    for j, t in enumerate(times):
+        i = int(round(t * fs))
+        if i - pad < 0 or i + pad > len(x):
+            continue
+        s = signal.sosfiltfilt(sos, np.nan_to_num(np.asarray(x[i - pad:i + pad], dtype=np.float64)))
+        W[j] = s[pad - pre:pad + post]
+        ok[j] = True
+    return W, ok, fs
+
+
+def _width_ms(W: np.ndarray, fs: float) -> np.ndarray:
+    """How long the complex lasts: its area divided by its height. Insensitive to where the R mark sits on it."""
+    A = np.abs(W - np.median(W[:, :max(2, int(0.010 * fs))], axis=1, keepdims=True))
+    return A.sum(axis=1) / np.maximum(A.max(axis=1), 1e-12) / fs * 1000.0
+
+
+def _unit(W: np.ndarray) -> np.ndarray:
+    Wc = W - W.mean(axis=-1, keepdims=True)
+    return Wc / np.maximum(np.linalg.norm(Wc, axis=-1, keepdims=True), 1e-12)
+
+
+def pvc_evidence(rec: str, ch: int, R: np.ndarray, sh: dict, exp: np.ndarray, k: np.ndarray) -> list[dict]:
+    """Which of the odd-shaped single beats (indices k into R) are premature ventricular beats?
+
+    A ventricular beat does not travel down the fast conduction system, so its QRS is WIDE as well as
+    differently shaped. That is the first requirement. The second is one of:
+      - it comes early, or the beat after it comes late (the rhythm is disturbed), or
+      - it has the same shape as wide early beats found at least FAMILY_MIN times in this recording
+        (the same ventricular focus firing again, this time not early: late-coupled or parasystolic).
+    A beat that is odd-shaped but not wide, or wide with nothing else, stays an "odd-shaped beat"."""
+    k = np.asarray(k, dtype=np.int64)
+    if k.size == 0:
+        return []
+    W, ok, fs = _qrs_windows(rec, ch, R[k])
+    width = _width_ms(W, fs)
+    usual = np.flatnonzero(sh["corr"] > 0.9)
+    pick = usual[np.linspace(0, usual.size - 1, min(usual.size, 300)).astype(int)] if usual.size else np.zeros(0, int)
+    Wn, okn, _ = _qrs_windows(rec, ch, R[pick])
+    normal = float(np.median(_width_ms(Wn[okn], fs))) if okn.sum() >= 10 else 0.0
+    wide = ok & (normal > 0) & (width >= PVC_WIDE * normal)
+    rr = R[k] - R[np.maximum(k - 1, 0)]
+    nxt = R[np.minimum(k + 1, R.size - 1)] - R[k]
+    ex = exp[np.clip(k - 1, 0, exp.size - 1)]
+    prem, late = rr < 0.9 * ex, nxt > 1.15 * ex
+    # shapes that recur among the wide early beats: one template per ventricular focus
+    U = _unit(W)
+    shifts = [int(s * fs / 1000) for s in range(-8, 9, 2)]
+    rolled = np.stack([np.roll(U, s, axis=1) for s in shifts])          # shift, beat, sample
+    tmpl, members = [], []
+    for j in np.flatnonzero(wide & prem):
+        if tmpl:
+            c = (rolled[:, j, :] @ np.array(tmpl).T).max(axis=0)
+            b = int(np.argmax(c))
+            if c[b] >= FAMILY:
+                members[b] += 1
+                continue
+        if len(tmpl) < 40:
+            tmpl.append(U[j])
+            members.append(1)
+    keep = [i for i, n in enumerate(members) if n >= FAMILY_MIN]
+    fam = np.zeros(k.size, int)
+    if keep:
+        T = np.array([tmpl[i] for i in keep])
+        C = np.einsum("sbn,tn->sbt", rolled, T).max(axis=0)               # beat, template
+        best = C.argmax(axis=1)
+        hit = C[np.arange(k.size), best] >= FAMILY
+        fam[hit] = np.array([members[i] for i in keep])[best[hit]]
+    out = []
+    for j in range(k.size):
+        out.append({"pvc": bool(wide[j] and (prem[j] or late[j] or fam[j] > 0)), "wide": bool(wide[j]),
+                    "width": round(float(width[j]), 1), "width_n": round(normal, 1), "prem": bool(prem[j]),
+                    "late": bool(late[j]), "family": int(fam[j])})
+    return out
 
 
 def describe_run(rec: str, ch: int, e: dict, R: np.ndarray) -> None:
