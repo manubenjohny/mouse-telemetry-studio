@@ -119,7 +119,9 @@ def beat_shapes(rec: str, ch: int, R: np.ndarray) -> dict:
 
 
 def ventricular(R: np.ndarray, sh: dict, exp: np.ndarray) -> list[dict]:
-    """Group odd-shaped beats into single beats, couplets, bigeminy and runs. exp = usual RR (s) at each interval."""
+    """Marked beats whose QRS is odd-shaped, singly or several in a row. These are only "odd-shaped beats":
+    ventricular beats, couplets, bigeminy and runs are found from the signal itself (pvcs, vgroups).
+    exp = usual RR (s) at each interval."""
     n = R.size
     if n < 30:
         return []
@@ -142,26 +144,8 @@ def ventricular(R: np.ndarray, sh: dict, exp: np.ndarray) -> list[dict]:
         used[a:b] = True
 
     for a, b in zip(edges[0::2], edges[1::2]):
-        if b - a >= 3:
-            inner = np.diff(R[a:b])
-            add("vrun", a, b, rr=float(np.mean(inner) * 1000))
-        elif b - a == 2:
-            add("couplet", a, b)
-    # bigeminy: single odd beats two apart, at least three in a row
-    single = odd & ~used
-    idx = np.flatnonzero(single)
-    i = 0
-    while i < idx.size:
-        j = i
-        while j + 1 < idx.size and idx[j + 1] - idx[j] == 2:
-            j += 1
-        if j - i >= 2:
-            a, b = idx[i], idx[j] + 1
-            rr = np.diff(R[max(a - 1, 0):b])
-            ev.append({"t": float(R[a]), "t1": float(R[b - 1]), "type": "bigeminy", "beats": int(j - i + 1),
-                       "rr": float(np.mean(rr) * 1000), "exp": float(exp[min(max(a - 1, 0), exp.size - 1)] * 1000)})
-            used[a:b] = True
-        i = j + 1
+        if b - a >= 2:
+            add("vbeat", a, b)
     for k in np.flatnonzero(odd & ~used):
         if 0 < k < n - 1:
             ev.append({"t": float(R[k]), "t1": float(R[k]), "type": "vbeat", "beats": 1,
@@ -523,6 +507,138 @@ def pvcs_saved(rec: str, ch: int) -> list[dict]:
     path.parent.mkdir(exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"algo": PVC_ALGO, "ch": ch, "events": ev}))
+    store.swap(tmp, path)
+    return ev
+
+
+# ---- couplets, runs and bigeminy, found from the signal itself ----
+VG_ALGO = 1
+VG_MIN_MS = 55.0            # beats of a couplet or run are at least this far apart: bursts of noise sit closer
+VG_FAST = 0.90              # a run's beats come at most this fraction of the interval of the normal beats just before it
+
+
+def vgroups(rec: str, ch: int, pv: list[dict]) -> list[dict]:
+    """Ventricular couplets and runs, from every complex in the signal (as for single PVCs), and bigeminy from
+    the PVCs. Two or more complexes in a row count only when ALL of these hold:
+      - every one is unlike the normal QRS and wider, and the beats either side of the group are normal;
+      - they are at least VG_MIN_MS apart, each one clean deflection, and the signal around is quiet;
+      - the timing really changes, judged against the normal beats just before the group. A couplet comes early
+        and leaves a pause; a run (3 or more) is faster than the rhythm before it. Odd-shaped beats that keep
+        the time of the rhythm they sit in are not called ventricular (the QRS can change shape with posture);
+      - the normal rhythm does not march straight through (extra complexes squeezed between on-time beats are noise).
+    Bigeminy: three or more PVCs in a row with exactly one normal beat between each."""
+    got = complexes(rec, ch)
+    if got is None:
+        return []
+    T, U, Wd, Pol, Ht, fs = got
+    if T.size < 60:
+        return []
+    corr, wn, hn, ok = _normal_shapes(T, U, Wd, Ht)
+    norm, odd = ok & (corr >= PVC_NORMAL), ok & (corr < PVC_ODD)
+    d = np.diff(T)
+    nn = norm[:-1] & norm[1:] & (d < 0.4)
+    if nn.sum() < 30:
+        return []
+    m = np.interp(T, T[:-1][nn], median_filter(d[nn], size=15, mode="nearest"))
+    meta = store.get_meta(rec)
+    x = store.raw(rec, ch, meta)
+    sos = signal.butter(2, [3, min(150, fs * 0.45)], "bp", fs=fs, output="sos")
+    non = ok & ~norm
+    unsure = T[non]
+    out = []
+    e = np.flatnonzero(np.diff(np.concatenate([[0], non.view(np.int8), [0]])))
+    for a, b in zip(e[0::2], e[1::2] - 1):                   # complexes a..b
+        L = int(b - a + 1)
+        if L < 2 or a < 2 or b + 1 >= T.size or not (norm[a - 1] and norm[b + 1]):
+            continue
+        k = np.arange(a, b + 1)
+        w, h = Wd[k] / np.maximum(wn[k], 1e-9), Ht[k] / np.maximum(hn[k], 1e-12)
+        if not (odd[k].all() and w.min() >= PVC_WIDER and h.min() >= (0.5 if L == 2 else 0.4) and h.max() <= 3.0):
+            continue
+        iv = np.diff(T[a - 1:b + 2])
+        if iv.max() > 0.4:
+            continue
+        j0 = max(0, a - 6)
+        pg = d[j0:a - 1][nn[j0:a - 1]]                        # the normal beats just before the group
+        ref = float(np.median(pg[-4:])) if pg.size >= 2 else float(m[a])
+        g = iv / ref
+        c, inner, post = float(g[0]), g[1:-1], float(g[-1])
+        if iv[1:-1].min() * 1000.0 < VG_MIN_MS or inner.max() > 1.05:
+            continue
+        if L == 2:
+            if not ((c <= PVC_EARLY and post >= PVC_PAUSE) or (c < 1.3 and post >= 1.2)):
+                continue
+        elif not (float(np.median(inner)) <= VG_FAST and c <= 1.1):
+            continue
+        tot = float(g.sum())
+        if L <= 4 and abs(tot - round(tot)) < 0.12 and round(tot) < L + 1:
+            continue                                          # the normal rhythm keeps perfect time through it
+        if int(np.searchsorted(unsure, T[b] + 1.0) - np.searchsorted(unsure, T[a] - 1.0)) - L > 3:
+            continue
+        s0 = max(0, int((T[a] - 0.5) * fs))
+        raw = np.nan_to_num(np.asarray(x[s0:int((T[b] + 0.5) * fs)], dtype=np.float64))
+        seg = signal.sosfiltfilt(sos, raw)
+        q0, q1 = int(round(T[a] * fs)) - s0, int(round(T[b] * fs)) - s0
+        k0 = q0 - int(min(0.040, 0.6 * iv[0]) * fs)
+        k1 = q1 + int(min(0.100, 0.8 * iv[-1]) * fs)
+        sw = _swings(seg[max(k0, 0):k1])
+        if sw > 2 * L + (1 if L == 2 else 2) or max(_swings(U[j].astype(np.float64)) for j in k) > PVC_SWINGS:
+            continue
+        lo, hi = raw[max(0, q0 - int(0.06 * fs)):max(1, q0 - int(0.02 * fs))], raw[q1 + int(0.10 * fs):q1 + int(0.14 * fs)]
+        if lo.size and hi.size and abs(float(np.median(lo)) - float(np.median(hi))) > float(hn[a]):
+            continue                                          # the baseline jumps: lost signal, not beats
+        C = U[k].astype(np.float64) @ U[k].astype(np.float64).T
+        alike = float(np.median(np.diag(C, 1)))
+        ev = {"t": float(T[a]), "t1": float(T[b]), "type": "couplet" if L == 2 else "vrun", "beats": L,
+              "rr": float(iv[1:-1].mean() * 1000), "exp": ref * 1000,
+              "vg": {"width": round(float(np.median(Wd[k])), 1), "width_n": round(float(wn[a]), 1), "early": round(c, 2),
+                     "first_ms": round(float(iv[0] * 1000), 1), "post": round(post, 2), "post_ms": round(float(iv[-1] * 1000), 1),
+                     "in_min": round(float(iv[1:-1].min() * 1000), 1), "in_max": round(float(iv[1:-1].max() * 1000), 1),
+                     "swings": int(sw), "flip": bool(np.mean(Pol[k] != Pol[a - 1]) >= 0.5), "alike": round(alike, 2)}}
+        if L >= 3:
+            next2 = float(np.median(np.diag(C, 2))) if L >= 4 else None
+            ev["form"] = "bidirectional" if (next2 is not None and next2 >= SAME and alike <= UNLIKE) else "monomorphic" if alike >= SAME else "polymorphic"
+            ev["alike"] = round(alike, 2)
+        out.append(ev)
+    # bigeminy: PVC, one normal beat, PVC, one normal beat, PVC ...
+    pi = []
+    for v in pv:
+        j = int(np.searchsorted(T, v["t"]))
+        j = min((q for q in (j - 1, j) if 0 <= q < T.size), key=lambda q: abs(T[q] - v["t"]))
+        if abs(T[j] - v["t"]) < 0.015:
+            pi.append(j)
+    pi = sorted(set(pi))
+    q = 0
+    while q < len(pi):
+        r = q
+        while r + 1 < len(pi) and pi[r + 1] - pi[r] == 2 and norm[pi[r] + 1]:
+            r += 1
+        if r - q >= 2:
+            mem = np.array(pi[q:r + 1])
+            out.append({"t": float(T[mem[0]]), "t1": float(T[mem[-1]]), "type": "bigeminy", "beats": int(mem.size),
+                        "rr": float(np.mean(T[mem] - T[mem - 1]) * 1000), "exp": float(m[mem[0]] * 1000),
+                        "members": [round(float(t), 4) for t in T[mem]],
+                        "vg": {"width": round(float(np.median(Wd[mem])), 1), "width_n": round(float(wn[mem[0]]), 1)}})
+        q = r + 1
+    out.sort(key=lambda v: v["t"])
+    return out
+
+
+def vgroups_saved(rec: str, ch: int) -> list[dict]:
+    """vgroups(), kept in the recording's analysis folder (it reads the whole signal)."""
+    import json
+    path = store.rec_dir(rec) / "analysis" / "ventricular_groups.json"
+    algo = [VG_ALGO, PVC_ALGO]
+    try:
+        got = json.loads(path.read_text())
+        if got.get("algo") == algo and got.get("ch") == ch:
+            return got["events"]
+    except (OSError, ValueError, KeyError):
+        pass
+    ev = vgroups(rec, ch, pvcs_saved(rec, ch))
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"algo": algo, "ch": ch, "events": ev}))
     store.swap(tmp, path)
     return ev
 
