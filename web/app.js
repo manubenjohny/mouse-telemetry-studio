@@ -805,18 +805,22 @@ function valueAt(t) {                                  // signal value of the ac
   const two = c.kind !== 'raw', i = Math.round((t - c.t0) / c.dt - (two ? 0.5 : 0)), n = two ? c.data.length / 2 : c.data.length;
   return i >= 0 && i < n ? (two ? (c.data[2 * i] + c.data[2 * i + 1]) / 2 : c.data[i]) : null;
 }
+// a measurement is either across (time) or up-and-down (signal units), whichever way the drag mostly went
+function laneV(y) { const L = lanes()[S.active], c = S.ch[S.active]; return L && c && c.hi > c.lo ? c.lo + (L.y + L.h - y) / L.h * (c.hi - c.lo) : null; }
+function laneY(v) { const L = lanes()[S.active], c = S.ch[S.active]; return L.y + L.h - (v - c.lo) / (c.hi - c.lo || 1) * L.h; }
+function rulerUp(r) { return r.va !== null && r.vb !== null && Math.abs(r.y1 - r.y) > Math.abs(r.x1 - r.x); }
 function rulerText(r) {
-  const d = Math.abs(r.b - r.a), va = valueAt(r.a), vb = valueAt(r.b);
+  if (rulerUp(r)) return `${Math.abs(r.vb - r.va).toFixed(3)} ${S.rec.channels[S.active].unit || ''}`;
+  const d = Math.abs(r.b - r.a);
   let s = d < 2 ? `${(d * 1000).toFixed(1)} ms` : d < 120 ? `${d.toFixed(2)} s` : fmtTime(d, 4000);
   if (d >= 0.05 && d < 2) s += `  =  ${(60 / d).toFixed(0)} bpm`;
-  if (va !== null && vb !== null && span() < 30) s += `   height ${vb - va >= 0 ? '+' : ''}${(vb - va).toFixed(3)} ${S.rec.channels[S.active].unit || ''}`;
   return s;
 }
 function setMeasMode(on) {
   if (on && S.selMode) setSelMode(false);
   S.measMode = on; plot.style.cursor = on ? 'ew-resize' : 'crosshair';
   const b = $('btnMeasure'); if (b) b.classList.toggle('on', on);
-  if (on) toast('Measure: drag from one point to another. Each drag adds a measurement; K or Esc to finish and clear.');
+  if (on) toast('Measure: drag across for time, or up and down for voltage. Each drag adds a measurement; K or Esc to finish and clear.');
   S.rulers = [];
   invalidate();
 }
@@ -1732,15 +1736,25 @@ function draw() {
   // measurements: two posts, a bar between them at the height where the drag started, the reading above the bar
   const dark = TH === THEMES.dark, rc = dark ? '#67e8f9' : '#0e7490';
   for (const r of S.rulers || []) {
-    const xa = tToX(r.a), xb = tToX(r.b), x0 = Math.min(xa, xb), x1 = Math.max(xa, xb);
-    if (x1 < 0 || x0 > S.W) continue;
-    const y = Math.min(Math.max(r.y, 30), ph - 12);
-    g.strokeStyle = rc; g.fillStyle = rc; g.lineWidth = 1.5;
-    g.beginPath(); g.moveTo(x0, y - 26); g.lineTo(x0, y + 10); g.moveTo(x1, y - 26); g.lineTo(x1, y + 10); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke(); g.lineWidth = 1;
-    const txt = rulerText(r); g.font = 'bold 12px ui-monospace, Consolas, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const tw = g.measureText(txt).width + 10, mx = Math.min(Math.max((x0 + x1) / 2, tw / 2 + 2), S.W - tw / 2 - 2);
-    g.fillStyle = dark ? '#0d1117' : '#ffffff'; g.globalAlpha = 0.85; g.fillRect(mx - tw / 2, y - 24, tw, 17); g.globalAlpha = 1;
-    g.fillStyle = rc; g.fillText(txt, mx, y - 15);
+    const up = rulerUp(r), txt = rulerText(r);
+    g.strokeStyle = rc; g.lineWidth = 1.5; g.font = 'bold 12px ui-monospace, Consolas, monospace'; g.textBaseline = 'middle';
+    const tw = g.measureText(txt).width + 10;
+    let lx, ly;
+    if (up) {                                            // up-and-down: a post at the starting time, between the two voltages
+      const x = tToX(r.a), y0 = laneY(r.va), y1 = laneY(r.vb);
+      if (x < -20 || x > S.W + 20) continue;
+      g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.moveTo(x - 9, y0); g.lineTo(x + 9, y0); g.moveTo(x - 9, y1); g.lineTo(x + 9, y1); g.stroke();
+      lx = x + 14 + tw / 2 > S.W ? x - 14 - tw / 2 : x + 14 + tw / 2; ly = (y0 + y1) / 2;
+    } else {                                             // across: a bar at the height where the drag started, between the two times
+      const xa = tToX(r.a), xb = tToX(r.b), x0 = Math.min(xa, xb), x1 = Math.max(xa, xb);
+      if (x1 < 0 || x0 > S.W) continue;
+      const y = Math.min(Math.max(r.y, 30), ph - 12);
+      g.beginPath(); g.moveTo(x0, y - 9); g.lineTo(x0, y + 9); g.moveTo(x1, y - 9); g.lineTo(x1, y + 9); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+      lx = Math.min(Math.max((x0 + x1) / 2, tw / 2 + 2), S.W - tw / 2 - 2); ly = y - 18;
+    }
+    g.lineWidth = 1; g.textAlign = 'center';
+    g.fillStyle = dark ? '#0d1117' : '#ffffff'; g.globalAlpha = 0.85; g.fillRect(lx - tw / 2, ly - 9, tw, 18); g.globalAlpha = 1;
+    g.fillStyle = rc; g.fillText(txt, lx, ly);
   }
   // cursor
   const cx = Math.round(tToX(S.cursorT)) + 0.5;
@@ -1855,7 +1869,7 @@ plot.addEventListener('pointerdown', e => {
     drag = { mode: 'pinch', d: Math.abs(xs[0] - xs[1]) || 1, t0: S.view.t0, t1: S.view.t1, mid: xToT((xs[0] + xs[1]) / 2) };
   } else if (S.measMode && !e.shiftKey) {
     const t = Math.min(Math.max(xToT(e.offsetX), 0), dur());
-    S.rulers.push({ a: t, b: t, y: e.offsetY }); if (S.rulers.length > 12) S.rulers.shift();
+    S.rulers.push({ a: t, b: t, y: e.offsetY, y1: e.offsetY, x: e.offsetX, x1: e.offsetX, va: laneV(e.offsetY), vb: laneV(e.offsetY) }); if (S.rulers.length > 12) S.rulers.shift();
     drag = { mode: 'meas', x: e.offsetX };
   } else if (e.shiftKey || S.selMode) {
     const t = xToT(e.offsetX), old = !S.selMode && selRange();
@@ -1872,7 +1886,7 @@ plot.addEventListener('pointermove', e => {
     setView(drag.mid - (drag.mid - drag.t0) * f, drag.mid + (drag.t1 - drag.mid) * f);
     return;
   }
-  if (drag && drag.mode === 'meas') { const r = S.rulers[S.rulers.length - 1]; r.b = Math.min(Math.max(xToT(e.offsetX), 0), dur()); S.cursorT = r.b; invalidate(); return; }
+  if (drag && drag.mode === 'meas') { const r = S.rulers[S.rulers.length - 1]; r.b = Math.min(Math.max(xToT(e.offsetX), 0), dur()); r.x1 = e.offsetX; r.y1 = e.offsetY; r.vb = laneV(e.offsetY); S.cursorT = r.b; invalidate(); return; }
   if (drag && drag.mode === 'cal') { drag.x = e.offsetX; S.caliper.b = Math.min(Math.max(xToT(e.offsetX), 0), dur()); S.cursorT = S.caliper.b; invalidate(); return; }
   if (drag && drag.mode === 'pan') {
     const dx = e.offsetX - drag.x;
@@ -1890,7 +1904,7 @@ function endPtr(e) {
     const Ls = lanes(), i = Ls.findIndex(L => L.h && drag.y >= L.y && drag.y < L.y + 22);
     if (i >= 0 && drag.x < 220 && i !== S.active) { S.active = i; S.ch.forEach(c => { c.scaled = false; if ($('cleanSel').value) c.data = null; }); ensureData(); loadOverview().catch(fail); }
   }
-  if (drag && drag.mode === 'meas') { const r = S.rulers[S.rulers.length - 1]; if (r && Math.abs(tToX(r.b) - tToX(r.a)) < 3) S.rulers.pop(); }
+  if (drag && drag.mode === 'meas') { const r = S.rulers[S.rulers.length - 1]; if (r && Math.abs(r.x1 - r.x) < 3 && Math.abs(r.y1 - r.y) < 3) S.rulers.pop(); }
   if (drag && drag.mode === 'cal') { if (S.selMode) setSelMode(false); if (selRange()[1] - selRange()[0] > 0) showSelBar(); else clearSel(); }
   if (!ptrs.size) drag = null;
   invalidate();
