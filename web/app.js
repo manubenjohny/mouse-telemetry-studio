@@ -793,9 +793,32 @@ function showSelBar(confirming) {
   };
 }
 function setSelMode(on) {
+  if (on && S.measMode) setMeasMode(false);
   S.selMode = on; plot.style.cursor = on ? 'col-resize' : 'crosshair';
   const b = $('btnSel'); if (b) b.classList.toggle('on', on);
   if (on) toast('Drag across the trace to select an area. Hold at the edge to scroll further.');
+}
+// ---------- measure: drag between two points to read the time between them ----------
+function valueAt(t) {                                  // signal value of the active channel at a time, when loaded
+  const c = S.ch[S.active];
+  if (!c || !c.data) return null;
+  const two = c.kind !== 'raw', i = Math.round((t - c.t0) / c.dt - (two ? 0.5 : 0)), n = two ? c.data.length / 2 : c.data.length;
+  return i >= 0 && i < n ? (two ? (c.data[2 * i] + c.data[2 * i + 1]) / 2 : c.data[i]) : null;
+}
+function rulerText(r) {
+  const d = Math.abs(r.b - r.a), va = valueAt(r.a), vb = valueAt(r.b);
+  let s = d < 2 ? `${(d * 1000).toFixed(1)} ms` : d < 120 ? `${d.toFixed(2)} s` : fmtTime(d, 4000);
+  if (d >= 0.05 && d < 2) s += `  =  ${(60 / d).toFixed(0)} bpm`;
+  if (va !== null && vb !== null && span() < 30) s += `   height ${vb - va >= 0 ? '+' : ''}${(vb - va).toFixed(3)} ${S.rec.channels[S.active].unit || ''}`;
+  return s;
+}
+function setMeasMode(on) {
+  if (on && S.selMode) setSelMode(false);
+  S.measMode = on; plot.style.cursor = on ? 'ew-resize' : 'crosshair';
+  const b = $('btnMeasure'); if (b) b.classList.toggle('on', on);
+  if (on) toast('Measure: drag from one point to another. Each drag adds a measurement; K or Esc to finish and clear.');
+  S.rulers = [];
+  invalidate();
 }
 const undo = () => queue(undoNow);
 async function undoNow() {
@@ -1706,6 +1729,19 @@ function draw() {
     g.fillStyle = TH.accent; g.textAlign = 'center'; g.font = 'bold 12px ui-monospace, Consolas, monospace';
     if (d > 0 && d < 2) g.fillText(`${(d * 1000).toFixed(1)} ms  (${(60 / d).toFixed(0)} bpm)`, (xa + xb) / 2, ph - 12);
   }
+  // measurements: two posts, a bar between them at the height where the drag started, the reading above the bar
+  const dark = TH === THEMES.dark, rc = dark ? '#67e8f9' : '#0e7490';
+  for (const r of S.rulers || []) {
+    const xa = tToX(r.a), xb = tToX(r.b), x0 = Math.min(xa, xb), x1 = Math.max(xa, xb);
+    if (x1 < 0 || x0 > S.W) continue;
+    const y = Math.min(Math.max(r.y, 30), ph - 12);
+    g.strokeStyle = rc; g.fillStyle = rc; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x0, y - 26); g.lineTo(x0, y + 10); g.moveTo(x1, y - 26); g.lineTo(x1, y + 10); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke(); g.lineWidth = 1;
+    const txt = rulerText(r); g.font = 'bold 12px ui-monospace, Consolas, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const tw = g.measureText(txt).width + 10, mx = Math.min(Math.max((x0 + x1) / 2, tw / 2 + 2), S.W - tw / 2 - 2);
+    g.fillStyle = dark ? '#0d1117' : '#ffffff'; g.globalAlpha = 0.85; g.fillRect(mx - tw / 2, y - 24, tw, 17); g.globalAlpha = 1;
+    g.fillStyle = rc; g.fillText(txt, mx, y - 15);
+  }
   // cursor
   const cx = Math.round(tToX(S.cursorT)) + 0.5;
   g.strokeStyle = TH.cursor; g.beginPath(); g.moveTo(cx, 0); g.lineTo(cx, ph); g.stroke();
@@ -1817,6 +1853,10 @@ plot.addEventListener('pointerdown', e => {
   if (ptrs.size === 2) {
     const xs = [...ptrs.values()];
     drag = { mode: 'pinch', d: Math.abs(xs[0] - xs[1]) || 1, t0: S.view.t0, t1: S.view.t1, mid: xToT((xs[0] + xs[1]) / 2) };
+  } else if (S.measMode && !e.shiftKey) {
+    const t = Math.min(Math.max(xToT(e.offsetX), 0), dur());
+    S.rulers.push({ a: t, b: t, y: e.offsetY }); if (S.rulers.length > 12) S.rulers.shift();
+    drag = { mode: 'meas', x: e.offsetX };
   } else if (e.shiftKey || S.selMode) {
     const t = xToT(e.offsetX), old = !S.selMode && selRange();
     // Shift+click with an area already selected moves its nearer end here: scroll anywhere, then Shift+click to stretch it
@@ -1832,6 +1872,7 @@ plot.addEventListener('pointermove', e => {
     setView(drag.mid - (drag.mid - drag.t0) * f, drag.mid + (drag.t1 - drag.mid) * f);
     return;
   }
+  if (drag && drag.mode === 'meas') { const r = S.rulers[S.rulers.length - 1]; r.b = Math.min(Math.max(xToT(e.offsetX), 0), dur()); S.cursorT = r.b; invalidate(); return; }
   if (drag && drag.mode === 'cal') { drag.x = e.offsetX; S.caliper.b = Math.min(Math.max(xToT(e.offsetX), 0), dur()); S.cursorT = S.caliper.b; invalidate(); return; }
   if (drag && drag.mode === 'pan') {
     const dx = e.offsetX - drag.x;
@@ -1849,6 +1890,7 @@ function endPtr(e) {
     const Ls = lanes(), i = Ls.findIndex(L => L.h && drag.y >= L.y && drag.y < L.y + 22);
     if (i >= 0 && drag.x < 220 && i !== S.active) { S.active = i; S.ch.forEach(c => { c.scaled = false; if ($('cleanSel').value) c.data = null; }); ensureData(); loadOverview().catch(fail); }
   }
+  if (drag && drag.mode === 'meas') { const r = S.rulers[S.rulers.length - 1]; if (r && Math.abs(tToX(r.b) - tToX(r.a)) < 3) S.rulers.pop(); }
   if (drag && drag.mode === 'cal') { if (S.selMode) setSelMode(false); if (selRange()[1] - selRange()[0] > 0) showSelBar(); else clearSel(); }
   if (!ptrs.size) drag = null;
   invalidate();
@@ -1892,6 +1934,7 @@ window.addEventListener('keydown', e => {
   if (k === 'Escape') {
     const open = ['help', 'remark', 'pnm', 'trend', 'avg', 'ai'].filter(id => !$(id).hidden);
     if (open.length) open.forEach(id => { $(id).hidden = true; });
+    else if (S.measMode) setMeasMode(false);
     else if (S.caliper || S.selMode) { setSelMode(false); clearSel(); }
     else if (!$('evPanel').hidden) toggleEvents(false);
     else togglePanel(false);
@@ -1910,7 +1953,7 @@ window.addEventListener('keydown', e => {
   }
   const acts = {
     x: e.shiftKey ? deleteBeat : deleteNearest, Delete: e.shiftKey ? deleteBeat : deleteNearest, Backspace: deleteNearest,
-    a: () => setSelMode(!S.selMode), g: openTrend, v: openAvg, c: () => autoMark('beat'), w: () => autoMark('win'), i: () => learnedMark(e.shiftKey ? 'win' : 'beat'), e: () => toggleEvents(), ']': () => stepEvent(1), '[': () => stepEvent(-1),
+    a: () => setSelMode(!S.selMode), k: () => setMeasMode(!S.measMode), g: openTrend, v: openAvg, c: () => autoMark('beat'), w: () => autoMark('win'), i: () => learnedMark(e.shiftKey ? 'win' : 'beat'), e: () => toggleEvents(), ']': () => stepEvent(1), '[': () => stepEvent(-1),
     n: () => jumpBeat(1), b: () => jumpBeat(-1),
     ArrowLeft: () => pan(e.shiftKey ? -0.9 : -0.2), ArrowRight: () => pan(e.shiftKey ? 0.9 : 0.2),
     ArrowUp: () => zoom(0.6), ArrowDown: () => zoom(1 / 0.6),
@@ -1942,6 +1985,7 @@ bar.appendChild(Object.assign(document.createElement('span'), { className: 'gap'
 extra('Delete mark<small>X</small>', deleteNearest);
 extra('Delete beat<small>Shift+X</small>', deleteBeat);
 extra('Select area<small>A</small>', () => setSelMode(!S.selMode), 'del', 'btnSel');
+extra('Measure<small>K</small>', () => setMeasMode(!S.measMode), 'del', 'btnMeasure');
 extra('Undo<small>Ctrl+Z</small>', undo);
 
 function closeMenus() { for (const d of document.querySelectorAll('.drop')) d.hidden = true; }
