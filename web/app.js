@@ -1111,7 +1111,8 @@ function renderEvents() {
   h += `</div><label class="dim" style="display:block">How much to list: <select id="evLevel"><option value="strict">Strict: only events that pass every check</option><option value="balanced">Balanced: hide likely artefacts</option><option value="all">Everything found, artefacts included</option></select></label>
     <label class="dim" style="display:block"><input type="checkbox" id="evRem" ${EV.showRemoved ? 'checked' : ''}> show the ${nRej.toLocaleString()} you removed</label>
     <div class="dim note">Your review so far: ${nReal.toLocaleString()} confirmed or added, ${nRej.toLocaleString()} removed.</div>
-    <div class="row"><button id="evPrev">Previous [</button><button id="evNext" class="accent">Next ]</button><span class="dim" id="evPos" style="align-self:center"></span></div>`;
+    <div class="row"><button id="evPrev">Previous [</button><button id="evNext" class="accent">Next ]</button><span class="dim" id="evPos" style="align-self:center"></span></div>
+    <div class="row evgo"><label for="evGoN">Go to event number</label><input type="number" id="evGoN" min="1" max="${evFiltered().length}" placeholder="1 to ${evFiltered().length.toLocaleString()}"><button id="evGoBtn" class="accent">Go</button></div>`;
   if (cur) {
     h += `<div class="status ${cur.verdict === 'reject' ? 'err' : cur.verdict ? 'ok' : ''}" style="flex-wrap:wrap"><i style="background:${EVCOL[cur.type]}"></i><span style="flex:1 0 60%"><b>${d.names[cur.type]}</b> at ${fmtTime(cur.t, 100)}: ${esc(evDetail(cur))}${cur.verdict === 'real' ? '. You confirmed this.' : cur.verdict === 'reject' ? '. You removed this.' : ''}${cur.conf === undefined || cur.verdict === 'added' ? '' : `<br><b>Confidence ${cur.conf} of 100</b>`}${(cur.checks || []).map(c => `<br>${c[0] ? '\u2713' : '\u2717'} ${esc(c[1])}`).join('')}</span>`
       + (cur.verdict === 'added' ? '<button id="evClear" class="danger">Delete this added event</button>'
@@ -1140,6 +1141,9 @@ function renderEvents() {
   if ($('evClear')) $('evClear').onclick = () => evLabel(cur, null);
   $('evAdd').onclick = evAdd; $('evCsv').onclick = () => { location.href = `/api/rec/${S.rec.id}/events.csv`; };
   $('evPrev').onclick = () => stepEvent(-1); $('evNext').onclick = () => stepEvent(1);
+  const evGo = () => { const n = parseInt($('evGoN').value, 10), list = EV.shown = evFiltered(); if (!n) return; if (n < 1 || n > list.length) { toast(`The list has ${list.length.toLocaleString()} events (of the kinds switched on)`); return; } gotoEvent(n - 1); };
+  $('evGoBtn').onclick = evGo;
+  $('evGoN').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') evGo(); };
   for (const el of body.querySelectorAll('.ev')) el.onclick = () => gotoEvent(+el.dataset.i);
   const curEl = body.querySelector('.ev.cur'); if (curEl && EV.scroll) curEl.scrollIntoView({ block: 'nearest' });
   EV.scroll = false;
@@ -1170,6 +1174,22 @@ function toggleEvents(show) {
   if (!p.hidden) { togglePanel(false); if (!EV.data) loadEvents(); else renderEvents(); }
   invalidate();
 }
+
+// ---------- a tab left open across an update keeps running the old page: say so ----------
+let PAGE_VERSION = null;
+async function checkVersion() {
+  try {
+    const v = (await api('/api/version')).version;
+    if (PAGE_VERSION === null) PAGE_VERSION = v;
+    else if (v !== PAGE_VERSION && !$('newVer')) {
+      const b = document.createElement('div'); b.id = 'newVer';
+      b.innerHTML = `The program was updated to version ${esc(v)}. <button class="accent">Reload this page</button> to get the new features.`;
+      b.querySelector('button').onclick = () => location.reload();
+      document.body.appendChild(b);
+    }
+  } catch (e) { /* program not running just now */ }
+}
+checkVersion(); setInterval(checkVersion, 20000); window.addEventListener('focus', checkVersion);
 
 // ---------- jump box: a time, or the number of an event in the Arrhythmias list ----------
 // Times read the way the time axis writes them: 19:30 is 19 min 30 s, 2:05:10 is 2 h 5 min 10 s.

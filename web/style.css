@@ -301,3 +301,7 @@ table.aitab td { white-space: normal; } table.aitab button { margin: 0 4px 4px 0
 #jumpBox:focus { outline: 2px solid var(--accent); }
 #jumpSays { position: absolute; left: 0; top: calc(100% + 4px); z-index: 45; white-space: nowrap; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; box-shadow: 0 6px 20px #0003; }
 #jumpSays[hidden] { display: none; }
+
+.evgo { align-items: center; gap: 8px; margin-top: 6px; } .evgo label { font-size: 13px; } .evgo input { width: 120px; padding: 6px 8px; border: 1px solid var(--btn-border); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+#jumpBox { border: 2px solid var(--accent); width: 190px; }
+#newVer { position: fixed; top: 0; left: 0; right: 0; z-index: 100; background: #fff3cd; color: #5c4300; border-bottom: 1px solid #d9b84a; padding: 10px 16px; text-align: center; font-size: 14px; }
