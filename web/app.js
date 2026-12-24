@@ -1028,7 +1028,7 @@ function togglePanel(show) {
 }
 
 // ---------- rhythm events (possible arrhythmias) ----------
-const EV = { data: null, seq: 0, types: null, level: (() => { try { return localStorage.getItem('evLevel') || 'balanced'; } catch (e) { return 'balanced'; } })(), showRemoved: false, cur: -1, shown: [] };
+const EV = { pick: 'usual', data: null, seq: 0, types: null, level: (() => { try { return localStorage.getItem('evLevel') || 'balanced'; } catch (e) { return 'balanced'; } })(), showRemoved: false, cur: -1, shown: [] };
 const EVCOL = { altqrs: '#7c3aed', vrun: '#b0005a', bigeminy: '#c2410c', couplet: '#a16207', pvc: '#db2777', vbeat: '#6b7280', avblock: '#0e7490', af: '#4d7c0f', pause: '#d7263d', early: '#e07b00', run: '#7b2fbf', irregular: '#1d4ed8', gap: '#8c98a6', other: '#0a7f6b' };
 const EVGROUPS = [['Ventricular', ['altqrs', 'vrun', 'bigeminy', 'couplet', 'pvc'], '#b0005a'], ['Pauses and block', ['pause', 'avblock'], '#d7263d'],
   ['Atrial and fast', ['af', 'early', 'run'], '#e07b00'], ['Unsure', ['vbeat', 'irregular', 'gap', 'other'], '#6b7280']];
@@ -1106,20 +1106,12 @@ function renderEvents() {
   let h = `<div class="who"><div class="name">${esc(S.rec.name)}</div><div class="dim">${d.beats.toLocaleString()} beats checked. These are places to look at, not diagnoses.</div></div><div class="chips">`;
   const count = {}, nReal = d.events.filter(e => e.verdict === 'real' || e.verdict === 'added').length, nRej = d.events.filter(e => e.verdict === 'reject').length;
   for (const e of d.events) if (evVisible(e)) count[e.type] = (count[e.type] || 0) + 1;
-  // four groups instead of a dozen chips; "kinds" opens the full list for anyone who wants one kind only
-  for (const [name, kinds, col] of EVGROUPS) {
-    const n = kinds.reduce((t, k) => t + (count[k] || 0), 0), on = kinds.filter(k => EV.types.has(k)).length;
-    h += `<button data-g="${name}" class="${on === kinds.length ? 'on' : on ? 'part' : ''}" style="border-color:${col}" title="${kinds.map(k => d.names[k] + ' ' + (count[k] || 0).toLocaleString()).join('\n')}">${name} ${n.toLocaleString()}</button>`;
-  }
-  h += `<button id="evKinds" class="ghost" title="Choose single kinds">${EV.kindsOpen ? 'fewer' : 'kinds ...'}</button>`;
-  if (EV.kindsOpen) {
-    h += '<div class="kinds">';
-    for (const k of EVTYPES) {
-      if (!count[k]) continue;                    // kinds with nothing found are not offered
-      h += `<button data-t="${k}" class="${EV.types.has(k) ? 'on' : ''}" style="border-color:${EVCOL[k]}">${d.names[k]} ${(count[k] || 0).toLocaleString()}</button>`;
-    }
-    h += '</div>';
-  }
+  // one drop-down instead of a row of chips: everything, a group, or a single kind
+  const total = k => k.reduce((t, x) => t + (count[x] || 0), 0);
+  const usual = EVGROUPS.slice(0, 3).flatMap(g => g[1]);
+  h += `<label class="evshow">Show <select id="evShow"><option value="usual">All arrhythmias (${total(usual).toLocaleString()})</option>`
+    + EVGROUPS.map(g => `<option value="g:${g[0]}">${g[0]} (${total(g[1]).toLocaleString()})</option>`).join('')
+    + '<optgroup label="One kind only">' + EVTYPES.filter(k => count[k]).map(k => `<option value="k:${k}">${d.names[k]} (${count[k].toLocaleString()})</option>`).join('') + '</optgroup></select></label>';
   const cur = list[EV.cur];
   h += `</div><label class="dim" style="display:block">How much to list: <select id="evLevel"><option value="strict">Strict: only events that pass every check</option><option value="balanced">Balanced: hide likely artefacts</option><option value="all">Everything found, artefacts included</option></select></label>
     <label class="dim" style="display:block"><input type="checkbox" id="evRem" ${EV.showRemoved ? 'checked' : ''}> show the ${nRej.toLocaleString()} you removed</label>
@@ -1161,12 +1153,11 @@ function renderEvents() {
   }
   $('evPanel').scrollTop = panelTop;
   $('evPos').textContent = list.length ? `${EV.cur >= 0 ? EV.cur + 1 : '-'} of ${list.length.toLocaleString()}` : '';
-  for (const b of body.querySelectorAll('.chips button[data-t]')) b.onclick = () => { EV.types.has(b.dataset.t) ? EV.types.delete(b.dataset.t) : EV.types.add(b.dataset.t); EV.cur = -1; renderEvents(); invalidate(); };
-  for (const b of body.querySelectorAll('.chips button[data-g]')) b.onclick = () => {
-    const kinds = EVGROUPS.find(g => g[0] === b.dataset.g)[1], all = kinds.every(k => EV.types.has(k));
-    for (const k of kinds) all ? EV.types.delete(k) : EV.types.add(k);
+  if ([...$('evShow').options].some(o => o.value === EV.pick)) $('evShow').value = EV.pick; else { EV.pick = 'usual'; EV.types = new Set(usual); }
+  $('evShow').onchange = e => {
+    const v = EV.pick = e.target.value;
+    EV.types = new Set(v === 'usual' ? usual : v.startsWith('g:') ? EVGROUPS.find(g => g[0] === v.slice(2))[1] : [v.slice(2)]);
     EV.cur = -1; renderEvents(); invalidate(); };
-  $('evKinds').onclick = () => { EV.kindsOpen = !EV.kindsOpen; renderEvents(); };
   $('evLevel').value = EV.level;
   $('evLevel').onchange = e => { EV.level = e.target.value; try { localStorage.setItem('evLevel', EV.level); } catch (x) { /* private mode */ } EV.cur = -1; renderEvents(); invalidate(); };
   $('evRem').onchange = e => { EV.showRemoved = e.target.checked; EV.cur = -1; renderEvents(); invalidate(); };
@@ -1764,7 +1755,26 @@ function drawOverview() {
   if (hr) {            // heart rate over the whole recording
     let lo = Infinity, hi = -Infinity;
     for (const v of hr.HR_bpm) if (v !== null) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    const pad = (hi - lo) * 0.12 || 5, y = v => 4 + (h - 8) * (1 - (v - lo + pad) / (hi - lo + 2 * pad));
+    const pad = (hi - lo) * 0.12 || 5, y = v => 16 + (h - 30) * (1 - (v - lo + pad) / (hi - lo + 2 * pad));
+    // value axis: a few round bpm values with faint lines across, so the curve can be read
+    const st = niceStep((hi - lo + 2 * pad) / 3.2) || 50;
+    g.textBaseline = 'middle';
+    for (let v = Math.ceil((lo - pad) / st) * st; v <= hi + pad; v += st) {
+      const py = Math.round(y(v)) + 0.5;
+      if (py < 16 || py > h - 12) continue;
+      g.strokeStyle = TH.grid; g.beginPath(); g.moveTo(34, py); g.lineTo(w, py); g.stroke();
+      g.fillStyle = TH.dim; g.textAlign = 'right'; g.fillText(v.toFixed(0), 30, py);
+    }
+    g.textAlign = 'left';
+    // time axis: hours (or minutes on a short recording) along the bottom
+    const T = dur(), ts = [60, 300, 600, 1800, 3600, 7200, 14400, 21600].find(k => T / k <= 14) || 43200;
+    g.textAlign = 'center';
+    for (let t = ts; t < T - ts * 0.3; t += ts) {
+      const px = Math.round(t / T * w) + 0.5;
+      g.strokeStyle = TH.grid; g.beginPath(); g.moveTo(px, h - 12); g.lineTo(px, h - 8); g.stroke();
+      g.fillStyle = TH.dim; g.fillText(ts >= 3600 ? (t / 3600) + ' h' : (t / 60) + ' min', px, h - 6);
+    }
+    g.textAlign = 'left'; g.textBaseline = 'top';
     g.strokeStyle = TH.trace[2]; g.lineWidth = 1.3; g.lineJoin = 'round'; g.beginPath();
     let pen = false;
     hr.HR_bpm.forEach((v, i) => { if (v === null) { pen = false; return; } const x = hr.t[i] / dur() * w; pen ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); pen = true; });

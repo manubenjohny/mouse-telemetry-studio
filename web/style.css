@@ -35,7 +35,7 @@ button.accent { border-color: var(--accent); color: var(--accent); }
 button:disabled { opacity: .45; cursor: default; }
 select { max-width: 280px; }
 
-#overview { height: 60px; width: 100%; display: block; background: var(--ov);
+#overview { height: 92px; width: 100%; display: block; background: var(--ov);
   border-bottom: 1px solid var(--line); cursor: pointer; touch-action: none; }
 main { position: relative; flex: 1; min-height: 0; }
 #plot { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none;
@@ -316,3 +316,5 @@ header { flex-wrap: nowrap; } header .brand { white-space: nowrap; } header > bu
 .selhint { font-size: 12px; }
 #evList { position: relative; max-height: 34vh; min-height: 120px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; background: var(--bg); }
 .chips button.part { background: var(--btn-hover); border-style: dashed; } .chips .kinds { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; } .chips .kinds button { font-size: 12px; padding: 3px 8px; } .chips button.ghost { border-style: dashed; color: var(--dim); }
+.evshow { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; } .evshow select { flex: 1; min-width: 0; font: inherit; font-weight: 400; padding: 6px 8px; }
+.chips .evshow { flex: 1 1 100%; }
