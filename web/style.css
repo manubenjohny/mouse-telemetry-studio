@@ -281,3 +281,16 @@ table.aitab td { white-space: normal; } table.aitab button { margin: 0 4px 4px 0
 #projSel { max-width: 170px; font-weight: 600; }
 .libnav select { width: 100%; margin: 0 0 10px; }
 .libhead label.xproj { font-size: 12px; color: var(--dim); display: flex; align-items: center; gap: 6px; } .libhead label.xproj select { max-width: 170px; }
+
+/* entering a rhythm event by hand */
+#evQuick { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); z-index: 40; width: min(560px, 94vw); background: var(--panel);
+  border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 30px #0005; font-size: 13px; }
+#evQuick[hidden] { display: none; }
+#evQuick .qh { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } #evQuick .qh b { flex: 1; } #evQuick .qh button { padding: 0 8px; font-size: 16px; }
+#evQuick .qgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#evQuick .qgrid button { text-align: left; border-left-width: 5px; padding: 7px 8px; display: flex; align-items: center; gap: 8px; }
+#evQuick .qgrid button.last { outline: 2px solid var(--accent); }
+#evQuick kbd { min-width: 18px; text-align: center; }
+#evQuick input { width: 100%; margin: 8px 0 6px; padding: 7px 9px; border: 1px solid var(--btn-border); border-radius: 6px; background: var(--bg); color: inherit; box-sizing: border-box; }
+#evQuick .qhere { display: flex; align-items: center; gap: 8px; margin: 4px 0; } #evQuick .qhere span { flex: 1; }
+#evQuick #qxText { font-size: 15px; margin: 0 0 4px; } #evQuick #qxSays { margin-bottom: 8px; } #evQuick .qgrid button.hit { outline: 2px solid var(--accent); background: var(--bg); }

@@ -376,6 +376,12 @@ def event_label(p, q, body, req):
     return events.set_label(p["rec"], t, float(body.get("t1", t)), body["type"], body.get("verdict"), str(body.get("note") or ""))
 
 
+def events_mine(p, q, body, req):
+    """The rhythm events a person entered by hand (cheap: no analysis is run)."""
+    store.get_meta(p["rec"])
+    return {"events": [e for e in events.labels(p["rec"]) if e["verdict"] == "added"], "names": events.NAMES}
+
+
 def events_csv(p, q, body, req):
     meta = store.get_meta(p["rec"])
     name = re.sub(r"[^A-Za-z0-9._+-]+", "_", meta["name"])
@@ -426,6 +432,7 @@ R = r"(?P<rec>[0-9a-f]+)"
 ROUTES = [(m, re.compile("^" + pat + "$"), fn) for m, pat, fn in [
     ("GET", r"/api/recordings", recordings),
     ("GET", r"/api/version", version),
+    ("GET", rf"/api/rec/{R}/events/mine", events_mine),
     ("GET", r"/api/library", library),
     ("POST", r"/api/rec/(?P<rec>\w+)/info", rec_info),
     ("POST", r"/api/demo", demo),

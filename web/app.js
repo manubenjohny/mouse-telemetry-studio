@@ -326,6 +326,7 @@ function rebuildRecSel() {
 }
 async function loadRecs(selectId) {
   S.recs = await api('/api/recordings');
+  if (PROJ.cur && !S.recs.some(r => (r.project || '') === PROJ.cur)) { PROJ.cur = ''; localStorage.setItem('project', ''); }   // the chosen project holds nothing: show everything
   rebuildRecSel();
   $('recSel').hidden = !S.recs.length;
   $('empty').hidden = !!S.recs.length;
@@ -341,12 +342,14 @@ function openRec(rec) {
   S.marks = { a: 0, b: -1, count: 0, list: [], busy: false };
   S.undo = []; S.idMap.clear(); S.overview = null; S.stats = null; S.hrStrip = null; S.quality = null; clearSel();
   EV.data = null; EV.cur = -1; if (rec && !$('evPanel').hidden) setTimeout(loadEvents, 0);
-  for (const b of [$('menuAuto'), $('menuZoom'), $('btnMeas'), $('btnTrend'), $('btnEvents'), $('btnAvg'), $('btnReport')]) b.disabled = !rec;
+  MY.list = []; closeQuick(); if (rec) loadMine();
+  for (const b of [$('menuAuto'), $('menuZoom'), $('btnMeas'), $('btnTrend'), $('btnEvents'), $('btnAvg'), $('btnReport'), $('btnAddEv')]) b.disabled = !rec;
   AI.queue = null; if ($('queueBar')) $('queueBar').hidden = true;
   if (!$('avg').hidden) $('avg').hidden = true;
   if (!$('trend').hidden) $('trend').hidden = true;
   if (rec && !$('panel').hidden) setTimeout(renderPanel, 0);
   if (!rec) { invalidate(); return; }
+  if (![...$('recSel').options].some(o => o.value === rec.id)) rebuildRecSel();      // opened from outside the chosen project
   $('recSel').value = rec.id;
   try { localStorage.setItem('lastRec', rec.id); } catch (e) { /* private mode */ }
   const ecg = rec.channels.findIndex(c => /ecg|ekg/i.test(c.name));
@@ -774,8 +777,9 @@ function showSelBar(confirming) {
     $('selNo').onclick = () => showSelBar();
     return;
   }
-  bar.innerHTML = `<span>Selected <b>${len}</b> (${fmtTime(r[0], d)} to ${fmtTime(r[1], d)})</span><button class="danger" id="selDel">Remove marks here</button><button id="selZoom">Zoom to it</button><button id="selClear">Cancel</button>`;
+  bar.innerHTML = `<span>Selected <b>${len}</b> (${fmtTime(r[0], d)} to ${fmtTime(r[1], d)})</span><button id="selEv" class="accent" title="Enter a rhythm event over this area (D)">Rhythm event here</button><button class="danger" id="selDel">Remove marks here</button><button id="selZoom">Zoom to it</button><button id="selClear">Cancel</button>`;
   $('selClear').onclick = clearSel;
+  $('selEv').onclick = openQuick;
   $('selZoom').onclick = () => { clearSel(); setView(r[0], r[1]); };
   $('selDel').onclick = async () => {
     try {
@@ -1166,6 +1170,84 @@ function toggleEvents(show) {
   invalidate();
 }
 
+// ---------- rhythm events entered by hand: D (or "+ Event"), then the number of the kind ----------
+const MY = { list: [], last: null, range: null };
+const MYNAMES = { vbeat: 'Ventricular beat (PVC)', couplet: 'Ventricular couplet', bigeminy: 'Bigeminy', vrun: 'Ventricular run (VT)', avblock: 'AV block',
+  pause: 'Pause / dropped beat', af: 'Atrial fibrillation', early: 'Early beat (atrial)', run: 'Fast run (SVT)', other: 'Other' };
+const MYTYPES = Object.keys(MYNAMES);
+async function loadMine() {
+  const rec = S.rec;
+  try { const d = await api(`/api/rec/${rec.id}/events/mine`); if (rec === S.rec) { MY.list = d.events; invalidate(); } } catch (e) { /* an older program: nothing to show */ }
+}
+const MYWORDS = { vbeat: 'pvc vpc vpb ventricular beat premature ectopic', couplet: 'couplet pair', bigeminy: 'bigeminy bigeminal', vrun: 'vt vtach ventricular run tachycardia nsvt salvo triplet',
+  avblock: 'av block avb heart block wenckebach mobitz dropped p', pause: 'pause dropped beat sinus arrest', af: 'af afib atrial fibrillation', early: 'early pac apc atrial premature', run: 'fast run svt supraventricular tachycardia', other: 'other' };
+function closeQuick() { const q = $('evQuick'); if (q) q.hidden = true; MY.range = null; }
+// what was typed -> [kind, note]. "pvc" -> PVC; "vt, after pause" -> VT with a note; anything unknown -> Other, with the text kept as the note
+function readTyped(text) {
+  const raw = text.trim(); if (!raw) return null;
+  const cut = raw.search(/[,;:]/), head = (cut < 0 ? raw : raw.slice(0, cut)).trim().toLowerCase(), tail = cut < 0 ? '' : raw.slice(cut + 1).trim();
+  if (/^[0-9]$/.test(head)) return [MYTYPES[(+head + 9) % 10], tail];
+  let best = null, score = 0;
+  for (const k of MYTYPES) {
+    const words = (MYNAMES[k] + ' ' + MYWORDS[k]).toLowerCase(), list = words.split(/[^a-z]+/);
+    const sc = list.includes(head) ? 3 : list.some(w => w.startsWith(head)) ? 2 : head.length > 2 && words.includes(head) ? 1 : 0;
+    if (sc > score) { best = k; score = sc; }
+  }
+  return best && best !== 'other' ? [best, tail] : ['other', raw];
+}
+function openQuick() {
+  if (!S.rec) return;
+  const r = selRange(), q = $('evQuick');
+  MY.range = r && r[1] > r[0] ? [r[0], r[1]] : [S.cursorT, S.cursorT];
+  const [t0, t1] = MY.range, d = t1 - t0;
+  const where = d > 0 ? `the selected ${d < 1 ? (d * 1000).toFixed(0) + ' ms' : d.toFixed(2) + ' s'} from ${fmtTime(t0, 100)}` : `the cursor (${fmtTime(t0, 100)})`;
+  const here = MY.list.filter(e => e.t <= t1 + 0.05 && e.t1 >= t0 - 0.05);
+  q.innerHTML = `<div class="qh"><b>Rhythm event at ${where}</b><button id="qxClose" title="Esc">&times;</button></div>
+    <input type="text" id="qxText" maxlength="200" autocomplete="off" placeholder="Type what it is and press Enter: pvc, vt, av block, pause ... or your own words">
+    <div id="qxSays" class="dim"></div>
+    <div class="qgrid">${MYTYPES.map(k => `<button data-k="${k}" class="${k === MY.last ? 'last' : ''}" style="border-left-color:${EVCOL[k]}">${MYNAMES[k]}</button>`).join('')}</div>
+    ${here.map((e, i) => `<div class="qhere"><span>Already entered here: <b>${MYNAMES[e.type] || e.type}</b>${e.note ? ' - ' + esc(e.note) : ''}</span><button data-del="${i}" class="danger">Delete</button></div>`).join('')}
+    <div class="dim">Add a note after a comma: "vt, after the pause". ${d > 0 ? '' : 'To cover a stretch, select it first (A and drag, or Shift+drag). '}${MY.last ? 'Enter on an empty box repeats "' + MYNAMES[MY.last] + '". ' : ''}Esc closes.</div>`;
+  q.hidden = false;
+  const box = $('qxText'), says = () => {
+    const m = readTyped(box.value);
+    $('qxSays').innerHTML = !m ? '&nbsp;' : `Enter saves it as <b>${m[0] === 'other' ? 'Other' : MYNAMES[m[0]]}</b>${m[1] ? ' with the note "' + esc(m[1]) + '"' : ''}`;
+    for (const b of q.querySelectorAll('button[data-k]')) b.classList.toggle('hit', !!m && b.dataset.k === m[0]);
+  };
+  says(); box.oninput = says;
+  box.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Escape') closeQuick();
+    else if (e.key === 'Enter') { const m = readTyped(box.value); if (m) addMine(m[0], m[1]); else if (MY.last) addMine(MY.last, ''); }
+  };
+  $('qxClose').onclick = closeQuick;
+  for (const b of q.querySelectorAll('button[data-k]')) b.onclick = () => { const m = readTyped(box.value); addMine(b.dataset.k, m ? (m[0] === b.dataset.k ? m[1] : box.value.trim()) : ''); };
+  for (const b of q.querySelectorAll('button[data-del]')) b.onclick = () => delMine(here[+b.dataset.del]);
+  setTimeout(() => box.focus(), 0);
+}
+async function addMine(type, note) {
+  if (!MY.range) return;
+  const [t, t1] = MY.range, rec = S.rec;
+  note = note || '';
+  if (type === 'other' && !note) { toast('For "Other", type what it is in the box first'); $('qxText').focus(); return; }
+  try {
+    await api(`/api/rec/${rec.id}/events/label`, { json: { t, t1, type, verdict: 'added', note } });
+    MY.last = type === 'other' ? MY.last : type; closeQuick(); if (S.caliper) clearSel();
+    await loadMine();
+    if (EV.data) { EV.data = await api(`/api/rec/${rec.id}/events`); EV.types.add(type); if (!$('evPanel').hidden) renderEvents(); }
+    toast(`Entered: ${type === 'other' ? note : MYNAMES[type]} at ${fmtTime(t, 100)}. Press D there again to delete it.`);
+    invalidate();
+  } catch (e) { fail(e); }
+}
+async function delMine(e) {
+  try {
+    await api(`/api/rec/${S.rec.id}/events/label`, { json: { t: e.t, t1: e.t1, type: e.type, verdict: null } });
+    closeQuick(); await loadMine();
+    if (EV.data) { EV.data = await api(`/api/rec/${S.rec.id}/events`); if (!$('evPanel').hidden) renderEvents(); }
+    toast('Deleted that event'); invalidate();
+  } catch (err) { fail(err); }
+}
+
 // ---------- trends over time ----------
 const TMETRICS = [   // key, name, unit, needs all wave marks (slower) rather than R peaks only
   ['HR_bpm', 'Heart rate', 'bpm', false], ['SDNN_ms', 'Heart rate variability: SDNN', 'ms', false],
@@ -1481,6 +1563,17 @@ function draw() {
   $('hudClean').style.color = want ? TH.accent : '';
   $('hudHr').textContent = rr ? `beat at cursor: HR ${(60 / rr).toFixed(0)} bpm  RR ${(rr * 1000).toFixed(1)} ms` : '';
 
+  // rhythm events entered by hand: always shown
+  if (MY.list.length) {
+    g.font = 'bold 11px system-ui, sans-serif'; g.textBaseline = 'middle';
+    for (const e of MY.list) {
+      if (e.t1 < v.t0 || e.t > v.t1) continue;
+      const xa = tToX(e.t), xb = Math.max(xa + 3, tToX(e.t1));
+      g.fillStyle = EVCOL[e.type] || EVCOL.other; g.globalAlpha = 0.12; g.fillRect(xa, A.y, xb - xa, A.h);
+      g.globalAlpha = 1; g.fillRect(xa, A.y + A.h - 4, xb - xa, 4); g.fillRect(xa, A.y, 2, A.h);
+      if (sp < 120) { g.textAlign = 'left'; g.fillText('+ ' + (e.type === 'other' && e.note ? e.note.slice(0, 50) : (MYNAMES[e.type] || e.type) + (e.note ? ': ' + e.note.slice(0, 40) : '')), Math.max(xa, 4) + 5, A.y + A.h - 60); }
+    }
+  }
   // rhythm events in view (while the Arrhythmias panel is open)
   if (EV.data && !$('evPanel').hidden) {
     g.font = 'bold 11px system-ui, sans-serif'; g.textBaseline = 'middle';
@@ -1561,6 +1654,7 @@ function drawOverview() {
     drawTrace(g, Object.assign({ lo, hi }, o), { y: 3, h: h - 6 }, TH.ovTrace, 0, dur(), w);
     g.fillStyle = TH.dim; g.fillText('Whole recording. Click to go there. (Heart rate appears here once beats are marked.)', 6, 3);
   }
+  for (const e of MY.list) { g.fillStyle = EVCOL[e.type] || EVCOL.other; g.fillRect(Math.round(e.t / dur() * w) - 1, h - 12, 3, 12); }   // entered by hand
   if (EV.data && !$('evPanel').hidden) {            // where the events are, across the whole recording
     for (const e of evFiltered()) { g.fillStyle = EVCOL[e.type]; g.fillRect(Math.round(e.t / dur() * w), h - 9, 1, 9); }
   }
@@ -1641,6 +1735,10 @@ ov.addEventListener('pointerup', () => { ovDrag = false; });
 
 window.addEventListener('keydown', e => {
   if (/INPUT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+  if (!$('evQuick').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {            // choosing the kind of event
+    if (e.key === 'Escape') { closeQuick(); e.preventDefault(); return; }
+    if (e.key.toLowerCase() === 'd') { closeQuick(); e.preventDefault(); return; }
+  }
   if (e.target.tagName === 'SELECT') { if (e.key.length !== 1 || !S.rec) return; e.target.blur(); }   // a letter typed while a drop-down still has focus is a shortcut, not a choice
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); undo(); return; }
@@ -1674,7 +1772,7 @@ window.addEventListener('keydown', e => {
     f: () => setView(0, dur()),
     1: () => centerOn(S.cursorT, 0.5), 2: () => centerOn(S.cursorT, 5), 3: () => centerOn(S.cursorT, 60),
     l: () => { $('ylock').checked = !$('ylock').checked; invalidate(); },
-    m: () => togglePanel(),
+    m: () => togglePanel(), d: openQuick,
   };
   if (acts[k]) { e.preventDefault(); acts[k](); }
 });
@@ -1899,6 +1997,7 @@ function nextInQueue(dir) {
   bar.querySelector('span').textContent = `${q.title}: ${q.i + 1} of ${q.items.length}${it.hr ? ' (' + it.hr + ' bpm)' : ''}`;
   return true;
 }
+$('btnAddEv').onclick = openQuick;
 $('btnAI').onclick = openAI; $('aiClose').onclick = () => { $('ai').hidden = true; };
 for (const b of $('aiSeg').children) b.onclick = () => { AI.view = b.dataset.v; renderAI(); if (AI.view === 'shapes') loadShapes(); else loadTeach(); };
 $('qNext').onclick = () => nextInQueue(1); $('qPrev').onclick = () => nextInQueue(-1);

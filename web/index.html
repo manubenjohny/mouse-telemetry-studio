@@ -39,6 +39,7 @@
   </div></div>
   <button id="btnMeas" title="Interval measurements and saved results (M)">Measurements</button>
   <button id="btnEvents" title="Find pauses, early beats, fast runs and irregular stretches (E)">Arrhythmias</button>
+  <button id="btnAddEv" title="Enter a rhythm event yourself, at the cursor or over the selected area (D)">+ Event</button>
   <button id="btnTrend" title="Heart rate, variability and intervals over time (G)">Trends</button>
   <button id="btnAvg" title="All beats of a stretch laid over each other and averaged (V)">Average beat</button>
   <button id="btnAI" title="Beat shapes sorted into groups, and teaching the program from your marks">AI</button>
@@ -100,6 +101,7 @@
       <tr><td><kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>Shift</kbd>+<kbd>T</kbd></td><td>P peak / T peak (when those waves are ticked under "Waves shown"); <kbd>Shift</kbd>+<kbd>S</kbd> for the S peak</td></tr>
       <tr><td><kbd>X</kbd> or <kbd>Del</kbd></td><td>Delete the mark nearest the cursor</td></tr>
       <tr><td><kbd>Shift</kbd>+<kbd>X</kbd></td><td>Delete every mark on the beat under the cursor</td></tr>
+      <tr><td><kbd>D</kbd></td><td>Enter a rhythm event yourself: at the cursor, or over an area you selected first (<kbd>A</kbd>, or Shift+drag). Type what it is (pvc, vt, av block, or your own words) and press Enter</td></tr>
       <tr><td><kbd>C</kbd> / <kbd>W</kbd></td><td>Auto-mark the beat under the cursor / every beat on screen. Marks you placed by hand are kept</td></tr>
       <tr><td><kbd>I</kbd> / <kbd>Shift</kbd>+<kbd>I</kbd></td><td>The same, but placed as the program learned from your hand marks (AI, Teach the program). Only waves whose learned model passed its test are touched; C or W puts the rule-based marks back</td></tr>
       <tr><td><kbd>A</kbd>, then drag</td><td>Select an area (to remove its marks or zoom to it). <kbd>Shift</kbd>+drag does the same</td></tr>
@@ -148,6 +150,7 @@
     <div class="row" style="justify-content:flex-end"><button id="avgKeep" title="Remember this average, to lay it under another stretch or another mouse">Keep as reference</button><button id="avgClear" hidden>Forget reference</button><button id="avgClose">Close</button></div>
   </div>
 </div>
+<div id="evQuick" hidden></div>
 <div id="queueBar" hidden><span></span><button id="qPrev" title="Previous (Shift+N)">&larr;</button><button id="qNext" class="accent" title="Next (N)">Next &rarr;</button><button id="qBack">Back to AI</button><button id="qEnd">Done</button></div>
 <div id="ai" class="overlay" hidden>
   <div class="card wide aicard">
