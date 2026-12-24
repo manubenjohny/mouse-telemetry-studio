@@ -91,6 +91,7 @@ def _run(rec: str) -> None:
         step(0)
         # All the beats first, then the waves: a beat's waves are worked out with its neighbours,
         # so the neighbours must be in place for the result to be the same as a later re-mark of that beat.
+        marks.clear(rec, source="auto")           # a fresh analysis: no automatic mark of an earlier one is left behind
         a = 0.0
         while a < dur:
             b = min(dur, a + CHUNK_S)

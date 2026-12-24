@@ -23,6 +23,10 @@ def snap_r(x: np.ndarray, i: int, fs: float) -> int:
     return a + int(np.argmax(np.abs(np.asarray(x[a:b]) - base)))
 
 
+REF_WIN_S = 0.4
+MIN_STANDOUT = 30.0
+
+
 def find_r(x, fs: float, chunk_s: float = 60.0, polarity: int = 0) -> np.ndarray:
     """Return R-peak sample indices. polarity +1/-1 forces upward/downward peaks; 0 picks the larger."""
     if fs < 200:
@@ -46,7 +50,18 @@ def find_r(x, fs: float, chunk_s: float = 60.0, polarity: int = 0) -> np.ndarray
         if cand.size < 3:
             continue
         h = env[cand]
-        ref = np.median(h[h >= np.median(h)])
+        # The height of a normal beat here: the tallest peak in each 0.4 s of signal, and of those the middle of
+        # the upper half. (Taking it from all peaks only works when the heart is fast: at a slow heart rate most
+        # peaks are noise between the beats, the "typical peak" is then noise, and noise gets counted as beats.)
+        blk = max(1, int(REF_WIN_S * fs))
+        m = env[:env.size // blk * blk].reshape(-1, blk).max(axis=1) if env.size >= blk else h
+        ref = np.median(m[m >= np.median(m)])
+        # No heartbeat signal at all (transmitter off or out of range: a flat or noise-only trace): the tallest
+        # peaks are then barely above the rest. Real beats stand out several hundred-fold (190 to 22,000 in the
+        # lab's recordings; 8 to 9 in stretches with no signal), so nothing is marked below MIN_STANDOUT.
+        floor = float(np.median(env))
+        if not ref > MIN_STANDOUT * floor:
+            continue
         cand = cand[h > 0.3 * ref]
         cand = cand[(cand >= w1 + w2) & (cand < seg.size - w1 - w2)]
         if not cand.size:
