@@ -777,7 +777,7 @@ function showSelBar(confirming) {
     $('selNo').onclick = () => showSelBar();
     return;
   }
-  bar.innerHTML = `<span>Selected <b>${len}</b> (${fmtTime(r[0], d)} to ${fmtTime(r[1], d)})</span><button id="selEv" class="accent" title="Enter a rhythm event over this area (D)">Rhythm event here</button><button class="danger" id="selDel">Remove marks here</button><button id="selZoom">Zoom to it</button><button id="selClear">Cancel</button>`;
+  bar.innerHTML = `<span>Selected <b>${len}</b> (${fmtTime(r[0], d)} to ${fmtTime(r[1], d)})</span><button id="selEv" class="accent" title="Enter a rhythm event over this area (D)">Rhythm event here</button><button class="danger" id="selDel">Remove marks here</button><button id="selZoom">Zoom to it</button><span class="dim selhint">Shift+click moves an end (scroll first if you need to)</span><button id="selClear">Cancel</button>`;
   $('selClear').onclick = clearSel;
   $('selEv').onclick = openQuick;
   $('selZoom').onclick = () => { clearSel(); setView(r[0], r[1]); };
@@ -795,7 +795,7 @@ function showSelBar(confirming) {
 function setSelMode(on) {
   S.selMode = on; plot.style.cursor = on ? 'col-resize' : 'crosshair';
   const b = $('btnSel'); if (b) b.classList.toggle('on', on);
-  if (on) toast('Drag across the trace to select an area');
+  if (on) toast('Drag across the trace to select an area. Hold at the edge to scroll further.');
 }
 const undo = () => queue(undoNow);
 async function undoNow() {
@@ -1757,7 +1757,10 @@ plot.addEventListener('pointerdown', e => {
     const xs = [...ptrs.values()];
     drag = { mode: 'pinch', d: Math.abs(xs[0] - xs[1]) || 1, t0: S.view.t0, t1: S.view.t1, mid: xToT((xs[0] + xs[1]) / 2) };
   } else if (e.shiftKey || S.selMode) {
-    drag = { mode: 'cal', moved: true }; $('selBar').hidden = true; S.caliper = { a: xToT(e.offsetX), b: xToT(e.offsetX) };
+    const t = xToT(e.offsetX), old = !S.selMode && selRange();
+    // Shift+click with an area already selected moves its nearer end here: scroll anywhere, then Shift+click to stretch it
+    S.caliper = old && old[1] > old[0] ? { a: Math.abs(t - old[0]) < Math.abs(t - old[1]) ? old[1] : old[0], b: t } : { a: t, b: t };
+    drag = { mode: 'cal', moved: true, x: e.offsetX }; $('selBar').hidden = true; autoScrollSel();
   } else drag = { mode: 'pan', x: e.offsetX, y: e.offsetY, t0: S.view.t0, moved: false };
   invalidate();
 });
@@ -1768,7 +1771,7 @@ plot.addEventListener('pointermove', e => {
     setView(drag.mid - (drag.mid - drag.t0) * f, drag.mid + (drag.t1 - drag.mid) * f);
     return;
   }
-  if (drag && drag.mode === 'cal') { S.caliper.b = xToT(e.offsetX); S.cursorT = S.caliper.b; invalidate(); return; }
+  if (drag && drag.mode === 'cal') { drag.x = e.offsetX; S.caliper.b = Math.min(Math.max(xToT(e.offsetX), 0), dur()); S.cursorT = S.caliper.b; invalidate(); return; }
   if (drag && drag.mode === 'pan') {
     const dx = e.offsetX - drag.x;
     if (Math.abs(dx) > 3) drag.moved = true;
@@ -1788,6 +1791,17 @@ function endPtr(e) {
   if (drag && drag.mode === 'cal') { if (S.selMode) setSelMode(false); if (selRange()[1] - selRange()[0] > 0) showSelBar(); else clearSel(); }
   if (!ptrs.size) drag = null;
   invalidate();
+}
+// while selecting, holding the pointer near (or past) either edge scrolls the trace, so an area can be longer than the window
+function autoScrollSel() {
+  const timer = setInterval(() => {
+    if (!drag || drag.mode !== 'cal') { clearInterval(timer); return; }
+    const edge = 50, x = drag.x, over = x < edge ? x - edge : x > S.W - edge ? x - (S.W - edge) : 0;
+    if (!over) return;
+    const d = Math.max(-1, Math.min(1, over / 120)) * span() * 0.05;
+    const t0 = Math.min(Math.max(S.view.t0 + d, 0), Math.max(0, dur() - span()));
+    if (t0 !== S.view.t0) { setView(t0, t0 + span()); S.caliper.b = Math.min(Math.max(xToT(Math.min(Math.max(x, 0), S.W)), 0), dur()); S.cursorT = S.caliper.b; invalidate(); }
+  }, 30);
 }
 plot.addEventListener('pointerup', endPtr);
 plot.addEventListener('pointercancel', endPtr);
@@ -1872,7 +1886,16 @@ extra('Undo<small>Ctrl+Z</small>', undo);
 function closeMenus() { for (const d of document.querySelectorAll('.drop')) d.hidden = true; }
 for (const m of document.querySelectorAll('.menu')) {
   const b = m.querySelector('.menubtn'), d = m.querySelector('.drop');
-  b.onclick = e => { e.stopPropagation(); const was = d.hidden; closeMenus(); d.hidden = !was; };
+  b.onclick = e => {
+    e.stopPropagation(); const was = d.hidden; closeMenus(); d.hidden = !was;
+    if (!d.hidden) {                               // keep the menu on the screen wherever its button has ended up
+      d.style.left = d.style.right = d.style.maxHeight = '';
+      const r = d.getBoundingClientRect();
+      if (r.left < 6) { d.style.left = (6 - r.left + d.offsetLeft) + 'px'; d.style.right = 'auto'; }
+      else if (r.right > innerWidth - 6) { d.style.left = (d.offsetLeft - (r.right - innerWidth + 6)) + 'px'; d.style.right = 'auto'; }
+      d.style.maxHeight = Math.max(160, innerHeight - d.getBoundingClientRect().top - 10) + 'px';
+    }
+  };
   d.addEventListener('click', e => { if (e.target.closest('button')) closeMenus(); });
 }
 document.addEventListener('click', e => { if (!e.target.closest('.drop')) closeMenus(); });

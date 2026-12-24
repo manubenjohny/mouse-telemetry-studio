@@ -15,11 +15,6 @@
   <button id="btnLib" title="Experiments, mice and groups">Library</button>
   <div id="jobPill" hidden></div>
   <div class="spacer"></div>
-  <div class="menu"><button class="menubtn">Add data</button><div class="drop" hidden>
-    <button id="btnPnm">Ponemah experiment folder<small>Bring in animals recorded with DSI Ponemah</small></button>
-    <button id="btnImport">EDF or CSV file<small>Any other recording saved as a file</small></button>
-    <button id="btnDemo">Demo recording<small>30 minutes of made-up mouse ECG to practise on</small></button>
-  </div></div>
   <div class="menu"><button class="menubtn accent" id="menuAuto">Auto-mark</button><div class="drop" hidden>
     <button id="btnAutoBeat">This beat<small>The beat under the cursor (key C)</small></button>
     <button id="btnAutoWin">What is on screen<small>Every beat in view (key W)</small></button>
@@ -29,33 +24,37 @@
     <button id="btnDetect">Find R peaks only<small>Just the beats, for heart rate</small></button>
     <button id="btnProp">Copy my marks to every beat<small>Uses the beats you marked by hand as the example</small></button>
   </div></div>
-  <div class="menu"><button class="menubtn" id="menuZoom" title="Choose how much to show">Zoom</button><div class="drop" hidden>
-    <button data-beats="2">2 beats</button>
-    <button data-beats="5">5 beats</button>
-    <button data-beats="10">10 beats</button>
-    <button data-beats="25">25 beats</button>
-    <button data-beats="100">100 beats</button>
-    <button data-secs="60">1 minute<small>3</small></button>
-    <button data-secs="0">Whole recording<small>F</small></button>
-  </div></div>
-  <button id="btnMeas" title="Interval measurements and saved results (M)">Measurements</button>
-  <button id="btnEvents" title="Find pauses, early beats, fast runs and irregular stretches (E)">Arrhythmias</button>
-  <button id="btnAddEv" title="Enter a rhythm event yourself, at the cursor or over the selected area (D)">+ Event</button>
-  <button id="btnTrend" title="Heart rate, variability and intervals over time (G)">Trends</button>
-  <button id="btnAvg" title="All beats of a stretch laid over each other and averaged (V)">Average beat</button>
-  <button id="btnAI" title="Beat shapes sorted into groups, and teaching the program from your marks">AI</button>
-  <button id="btnReport" title="One-page summary of this mouse, to print or save as PDF">Report</button>
-  <div class="menu"><button class="menubtn" title="Settings and help">More</button><div class="drop right" hidden>
-    <button id="btnHelp">Keyboard shortcuts<small>H</small></button>
-    <button id="btnTheme">Light / dark colours</button>
+  <div class="menu"><button class="menubtn" id="menuZoom" title="How much signal to show, and what is drawn">View</button><div class="drop" hidden>
+    <div class="hd">Zoom to</div>
+    <div class="zrow"><button data-beats="2">2</button><button data-beats="5">5</button><button data-beats="10">10</button><button data-beats="25">25</button><button data-beats="100">100</button><span>beats</span></div>
+    <div class="zrow"><button data-secs="60">1 minute</button><button data-secs="0">Whole recording</button></div>
+    <div class="hd">Show</div>
     <label>Signal <select id="cleanSel"><option value="">as recorded</option><option value="baseline">drift removed</option><option value="average">cleaned: averaged beats</option></select></label>
     <label><input type="checkbox" id="showSlow" checked> Show temperature and activity strips</label>
     <label><input type="checkbox" id="isoLine" checked> Show the isoelectric line (gray)</label>
     <label title="Shades the hours when the room lights are off, on the heart rate, temperature, activity and trend plots"><input type="checkbox" id="darkOn" checked> Shade the dark phase (lights off)</label>
     <label title="Stretches where the signal is lost, shows no clear beats, or where many beats are disturbed are shaded red and their beats are not used in measurements, trends, the average beat and the report"><input type="checkbox" id="noiseOn" checked> Noisy stretches: shade them and leave them out of the numbers</label>
     <label class="lc">Lights on <input type="time" id="lightsOn" value="07:00"> off <input type="time" id="lightsOff" value="19:00"></label>
-    <label><input type="checkbox" id="snap" checked> Snap R marks to the peak</label>
     <label><input type="checkbox" id="ylock"> Keep the vertical scale fixed (L)</label>
+  </div></div>
+  <div class="menu"><button class="menubtn" id="menuAnalyse" title="Measurements, trends, average beat, report, learning">Analyse</button><div class="drop" hidden>
+    <button id="btnMeas">Measurements<small>Intervals for what is on screen or the whole recording (M)</small></button>
+    <button id="btnTrend">Trends over time<small>Heart rate, variability and intervals (G)</small></button>
+    <button id="btnAvg">Average beat<small>All beats of a stretch laid over each other (V)</small></button>
+    <button id="btnReport">Report<small>One-page summary of this mouse, to print or save as PDF</small></button>
+    <button id="btnAI">Beat shapes and learning<small>Sort beats by shape; teach the program from your marks</small></button>
+  </div></div>
+  <button id="btnEvents" title="Find pauses, early beats, fast runs and irregular stretches (E)">Arrhythmias</button>
+  <button id="btnAddEv" title="Enter a rhythm event yourself, at the cursor or over the selected area (D)">+ Event</button>
+  <div class="menu"><button class="menubtn" title="Add recordings, settings and help">More</button><div class="drop right" hidden>
+    <div class="hd">Add a recording</div>
+    <button id="btnPnm">Ponemah experiment folder<small>Bring in animals recorded with DSI Ponemah</small></button>
+    <button id="btnImport">EDF or CSV file<small>Any other recording saved as a file</small></button>
+    <button id="btnDemo">Demo recording<small>30 minutes of made-up mouse ECG to practise on</small></button>
+    <div class="hd">Settings and help</div>
+    <button id="btnHelp">Keyboard shortcuts<small>H</small></button>
+    <button id="btnTheme">Light / dark colours</button>
+    <label><input type="checkbox" id="snap" checked> Snap R marks to the peak</label>
   </div></div>
   <input type="file" id="file" accept=".edf,.csv,.txt,.tsv,.asc" hidden>
 </header>

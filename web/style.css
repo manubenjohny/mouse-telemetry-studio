@@ -305,3 +305,12 @@ table.aitab td { white-space: normal; } table.aitab button { margin: 0 4px 4px 0
 .evgo { align-items: center; gap: 8px; margin-top: 6px; } .evgo label { font-size: 13px; } .evgo input { width: 120px; padding: 6px 8px; border: 1px solid var(--btn-border); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
 #jumpBox { border: 2px solid var(--accent); width: 190px; }
 #newVer { position: fixed; top: 0; left: 0; right: 0; z-index: 100; background: #fff3cd; color: #5c4300; border-bottom: 1px solid #d9b84a; padding: 10px 16px; text-align: center; font-size: 14px; }
+
+/* grouped toolbar menus */
+.drop { overflow-y: auto; }
+.drop .hd { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); padding: 8px 10px 2px; }
+.drop .zrow { display: flex; gap: 4px; align-items: center; padding: 2px 8px; } .drop .zrow button { border: 1px solid var(--btn-border); padding: 5px 10px; text-align: center; } .drop .zrow span { color: var(--dim); font-size: 12px; }
+header { flex-wrap: nowrap; } header .brand { white-space: nowrap; } header > button, header .menubtn { white-space: nowrap; }
+#recSel { min-width: 0; flex: 0 1 300px; } #projSel { flex: 0 1 150px; min-width: 0; }
+@media (max-width: 1100px) { header .brand { display: none; } #jumpBox { width: 150px; } }
+.selhint { font-size: 12px; }
