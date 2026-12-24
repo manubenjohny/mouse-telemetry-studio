@@ -38,7 +38,7 @@ SEG_S = 120.0                 # the "normal" QRS is taken from this much signal 
 ODD = 0.70                    # QRS correlation below this = odd-shaped
 SAME, UNLIKE = 0.80, 0.50     # beat-to-beat likeness within a run
 NAMES = {"vrun": "Ventricular run (VT)", "couplet": "Ventricular couplet", "bigeminy": "Bigeminy",
-         "pvc": "Ventricular beat (PVC)", "vbeat": "Odd-shaped beat", "avblock": "AV block", "af": "Possible atrial fibrillation"}
+         "altqrs": "Alternating QRS", "pvc": "Ventricular beat (PVC)", "vbeat": "Odd-shaped beat", "avblock": "AV block", "af": "Possible atrial fibrillation"}
 VTYPES = ("vrun", "couplet", "bigeminy", "pvc", "vbeat")
 PVC_WIDE = 1.5                # a ventricular QRS is at least this many times as wide as the animal's normal one
 FAMILY, FAMILY_MIN = 0.85, 3  # beats this alike are one shape; a shape seen this often (early and wide) is a ventricular focus
@@ -250,6 +250,152 @@ def pvc_evidence(rec: str, ch: int, R: np.ndarray, sh: dict, exp: np.ndarray, k:
                     "width": round(float(width[j]), 1), "width_n": round(normal, 1), "prem": bool(prem[j]),
                     "late": bool(late[j]), "family": int(fam[j])})
     return out
+
+
+ALT_ALGO = 1
+ALT_SAME, ALT_UNLIKE, ALT_MIN = 0.80, 0.50, 8     # every second complex alike, neighbours unlike, at least this many complexes
+
+
+def _complexes(rec: str, ch: int):
+    """Every sharp complex in the recording, found from the signal itself (not from the R marks, which
+    miss small or upside-down complexes). Returns time (s), shape window (unit length), width (ms),
+    direction of the main deflection (+1 / -1), height (mV)."""
+    meta = store.get_meta(rec)
+    fs = meta["channels"][ch]["fs"]
+    x = store.raw(rec, ch, meta)
+    hi = signal.butter(2, [30, min(250, fs * 0.45)], "bp", fs=fs, output="sos")
+    lo = signal.butter(2, [3, min(150, fs * 0.45)], "bp", fs=fs, output="sos")
+    pad, blk = int(fs), max(1, int(0.4 * fs))
+    w0, w1, step = int(0.020 * fs), int(0.030 * fs), max(1, int(fs / 500))
+    a0, a1 = int(0.040 * fs), int(0.060 * fs)
+    T, U, Wd, Pol, Ht = [], [], [], [], []
+    n = len(x)
+    for c0 in range(0, n, int(SEG_S * fs)):
+        c1 = min(n, c0 + int(SEG_S * fs))
+        s0, s1 = max(0, c0 - pad), min(n, c1 + pad)
+        raw = np.nan_to_num(np.asarray(x[s0:s1], dtype=np.float64))
+        if raw.size < 4 * blk:
+            continue
+        h = np.abs(signal.sosfiltfilt(hi, raw))
+        m = h[:h.size // blk * blk].reshape(-1, blk).max(axis=1)
+        ref = float(np.median(m[m >= np.median(m)]))
+        if not ref > 8 * float(np.median(h)):
+            continue                                   # no beats standing out here: lost signal or noise
+        pk, _ = signal.find_peaks(h, height=0.3 * ref, distance=max(1, int(0.045 * fs)))
+        pk = pk[(pk + s0 >= c0) & (pk + s0 < c1) & (pk >= a0) & (pk + a1 < raw.size)]
+        if pk.size == 0:
+            continue
+        s = signal.sosfiltfilt(lo, raw)
+        W = s[pk[:, None] + np.arange(-a0, a1)[None, :]]
+        A = np.abs(W - np.median(W[:, :max(2, int(0.010 * fs))], axis=1, keepdims=True))
+        Wd.append(A.sum(axis=1) / np.maximum(A.max(axis=1), 1e-12) / fs * 1000.0)
+        core = W[:, a0 - int(0.012 * fs):a0 + int(0.012 * fs) + 1]
+        big = np.abs(core).argmax(axis=1)
+        top = core[np.arange(pk.size), big]
+        Pol.append(np.sign(top))
+        Ht.append(np.abs(top))
+        U.append(_unit(W[:, a0 - w0:a0 + w1:step]).astype(np.float32))
+        T.append((pk + s0) / fs)
+    if not T:
+        return None
+    return (np.concatenate(T), np.concatenate(U), np.concatenate(Wd), np.concatenate(Pol), np.concatenate(Ht), fs)
+
+
+def alternating(rec: str, ch: int) -> list[dict]:
+    """Stretches where the QRS changes shape on every beat: A B A B A B ...
+
+    This is what is seen on the trace, whatever the cause: bidirectional ventricular tachycardia (the
+    arrhythmia typical of CPVT), ventricular bigeminy, or a fast rhythm from above the ventricles in which
+    every second beat is conducted abnormally. Each stretch carries the measurements that tell these
+    apart as far as one lead allows; see the checks."""
+    got = _complexes(rec, ch)
+    if got is None:
+        return []
+    T, U, Wd, Pol, Ht, fs = got
+    n = T.size
+    if n < ALT_MIN + 2:
+        return []
+    sh = max(1, U.shape[1] // 12)                       # allow the two to sit a few ms apart
+    def best(i_from, lag):
+        a, b = U[:n - lag], U[lag:]
+        c = np.einsum("ij,ij->i", a, b)
+        for k in range(1, sh + 1):
+            c = np.maximum(c, np.einsum("ij,ij->i", a[:, k:], b[:, :-k]) )
+            c = np.maximum(c, np.einsum("ij,ij->i", a[:, :-k], b[:, k:]))
+        return c
+    c1, c2 = best(0, 1), best(0, 2)
+    gap = np.diff(T)
+    alt = np.zeros(n, bool)
+    alt[:n - 2] = (c2 >= ALT_SAME) & (c1[:n - 2] <= ALT_UNLIKE) & (gap[:n - 2] < 0.25) & (gap[1:] < 0.25)
+    # runs of alternating complexes; one or two that fail (noise, a dropped complex) do not break a stretch
+    idx = np.flatnonzero(alt)
+    out = []
+    if idx.size == 0:
+        return out
+    cut = np.flatnonzero(np.diff(idx) > 3)
+    usual_w = float(np.median(Wd[~alt])) if (~alt).sum() > 50 else float(np.median(Wd))
+    for a, b in zip(np.concatenate([[0], cut + 1]), np.concatenate([cut, [idx.size - 1]])):
+        i0, i1 = int(idx[a]), int(idx[b]) + 2              # complexes i0..i1 inclusive
+        if b - a + 1 < ALT_MIN - 2 or i1 - i0 + 1 < ALT_MIN:
+            continue
+        k = np.arange(i0, i1 + 1)
+        g = np.diff(T[k]) * 1000.0
+        ev, od = k[0::2], k[1::2]
+        wa, wb = float(np.median(Wd[ev])), float(np.median(Wd[od]))
+        if wa > wb:                                         # A = the narrower of the two shapes
+            ev, od, wa, wb = od, ev, wb, wa
+        before = np.diff(T[max(0, i0 - 8):i0 + 1]) * 1000.0
+        g_in, g_before = float(np.median(g)), (float(np.median(before)) if before.size >= 3 else 0.0)
+        last = float(before[-1]) if before.size else 0.0
+        pair = float(np.median(g[0::2])) / max(float(np.median(g[1::2])), 1e-9) if g.size >= 4 else 1.0
+        e = {"t": float(T[i0]), "t1": float(T[i1]), "type": "altqrs", "beats": int(k.size),
+             "rr": g_in, "exp": g_before or g_in, "secs": float(T[i1] - T[i0]),
+             "share": float(alt[i0:i1 - 1].mean()), "w_a": round(wa, 1), "w_b": round(wb, 1), "w_n": round(usual_w, 1),
+             "flip": bool(np.median(Pol[ev]) != np.median(Pol[od])), "pair": round(max(pair, 1 / pair), 2),
+             "h_ratio": round(float(np.median(Ht[od]) / max(np.median(Ht[ev]), 1e-9)), 2)}
+        wide_a, wide_b = wa >= 1.4 * usual_w, wb >= 1.4 * usual_w
+        regular = e["pair"] <= 1.12
+        faster = g_before > 0 and g_in <= 0.9 * g_before
+        abrupt = faster and last >= 1.12 * g_in
+        e.update(both_wide=bool(wide_a and wide_b), regular=bool(regular), abrupt=bool(abrupt), faster=bool(faster))
+        ck = e["checks"] = []
+        ck.append([True, f"The QRS changes shape on every beat for {e['beats']} beats ({e['secs']:.1f} s): every second beat alike, neighbours unlike ({100 * e['share']:.0f}% of beats fit)"])
+        ck.append([e["flip"], "The main deflection points the other way on every second beat (up, down, up, down)" if e["flip"]
+                   else "Both shapes point the same way; they differ in form, not in direction"])
+        ck.append([bool(wide_a and wide_b),
+                   f"Both shapes are wide ({wa:.0f} and {wb:.0f} ms; this animal's normal QRS is {usual_w:.0f} ms): neither is a normally conducted beat" if wide_a and wide_b
+                   else f"One shape is as narrow as a normal beat ({wa:.0f} ms; normal {usual_w:.0f}) and the other is wide ({wb:.0f} ms): every second beat looks normally conducted, which fits bigeminy or a conduction change better than bidirectional VT" if wide_b
+                   else f"Neither shape is wide ({wa:.0f} and {wb:.0f} ms; normal {usual_w:.0f}): more likely alternating conduction or size (alternans) than ventricular beats"])
+        ck.append([bool(regular), f"Evenly spaced ({g_in:.0f} ms apart, {60000 / g_in:.0f} per minute)" if regular
+                   else f"Spacing alternates short-long (ratio {e['pair']:.2f}): each odd beat is coupled to the beat before it, as in bigeminy"])
+        if g_before > 0:
+            ck.append([bool(abrupt), f"Starts abruptly: {g_before:.0f} ms between beats just before, {g_in:.0f} ms in it" if abrupt
+                       else f"Faster than the rhythm before it ({g_before:.0f} ms to {g_in:.0f} ms) but the rate drifts in rather than jumping" if faster
+                       else f"No faster than the rhythm just before it ({g_before:.0f} ms): the underlying rhythm carries on and only the QRS changes"])
+        ck.append([False, "P waves cannot be judged automatically at this rate. A P wave at a fixed distance before every beat would mean the rhythm comes from above the ventricles"])
+        e["pattern"] = "bidirectional" if (wide_a and wide_b and regular and e["flip"]) else "bigeminy" if (wide_b and not wide_a and not regular) else "unclear"
+        e["conf"] = max(0, (95 if e["pattern"] == "bidirectional" else 80) - (0 if e["share"] >= 0.8 else 15))
+        out.append(e)
+    return out
+
+
+def alternating_saved(rec: str, ch: int) -> list[dict]:
+    """alternating(), kept in the recording's analysis folder. It depends on the signal only, so it is
+    worked out once and not again every time a mark changes."""
+    import json
+    path = store.rec_dir(rec) / "analysis" / "alternating_qrs.json"
+    try:
+        got = json.loads(path.read_text())
+        if got.get("algo") == ALT_ALGO and got.get("ch") == ch:
+            return got["events"]
+    except (OSError, ValueError, KeyError):
+        pass
+    ev = alternating(rec, ch)
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"algo": ALT_ALGO, "ch": ch, "events": ev}))
+    store.swap(tmp, path)
+    return ev
 
 
 def describe_run(rec: str, ch: int, e: dict, R: np.ndarray) -> None:

@@ -1029,8 +1029,8 @@ function togglePanel(show) {
 
 // ---------- rhythm events (possible arrhythmias) ----------
 const EV = { data: null, seq: 0, types: null, level: (() => { try { return localStorage.getItem('evLevel') || 'balanced'; } catch (e) { return 'balanced'; } })(), showRemoved: false, cur: -1, shown: [] };
-const EVCOL = { vrun: '#b0005a', bigeminy: '#c2410c', couplet: '#a16207', pvc: '#db2777', vbeat: '#6b7280', avblock: '#0e7490', af: '#4d7c0f', pause: '#d7263d', early: '#e07b00', run: '#7b2fbf', irregular: '#1d4ed8', gap: '#8c98a6', other: '#0a7f6b' };
-const EVTYPES = ['vrun', 'bigeminy', 'couplet', 'pvc', 'vbeat', 'avblock', 'pause', 'af', 'early', 'run', 'irregular', 'gap', 'other'];
+const EVCOL = { altqrs: '#7c3aed', vrun: '#b0005a', bigeminy: '#c2410c', couplet: '#a16207', pvc: '#db2777', vbeat: '#6b7280', avblock: '#0e7490', af: '#4d7c0f', pause: '#d7263d', early: '#e07b00', run: '#7b2fbf', irregular: '#1d4ed8', gap: '#8c98a6', other: '#0a7f6b' };
+const EVTYPES = ['altqrs', 'vrun', 'bigeminy', 'couplet', 'pvc', 'vbeat', 'avblock', 'pause', 'af', 'early', 'run', 'irregular', 'gap', 'other'];
 const FLAG = { missed: 'looks like a beat the detector missed', false: 'looks like a false R mark', noisy: 'noisy signal', burst: 'artefact: spikes too close together to be heartbeats' };
 function evDetail(e) {
   if (e.verdict === 'added') return 'added by you' + (e.t1 > e.t ? `, ${((e.t1 - e.t) * 1000).toFixed(0)} ms` : '') + (e.note ? ` - ${e.note}` : '');
@@ -1039,6 +1039,7 @@ function evDetail(e) {
     : e.type === 'vrun' ? `${e.beats} odd-shaped beats in a row at ${(60000 / e.rr).toFixed(0)} bpm${e.form ? ', ' + e.form : ''}`
     : e.type === 'couplet' ? 'two odd-shaped beats in a row'
     : e.type === 'bigeminy' ? `every second beat odd-shaped, ${e.beats} times`
+    : e.type === 'altqrs' ? `${e.secs.toFixed(1)} s, ${e.beats} beats at ${(60000 / e.rr).toFixed(0)} per minute; ${e.pattern === 'bidirectional' ? 'both shapes wide, evenly spaced: bidirectional VT pattern' : e.pattern === 'bigeminy' ? 'every second beat wide, coupled: bigeminy pattern' : 'cause unclear'}`
     : e.type === 'pvc' ? `wide QRS (${e.pv ? e.pv.width.toFixed(0) + ' ms, normal ' + e.pv.width_n.toFixed(0) : 'unlike the normal beats'}); came after ${e.rr.toFixed(0)} ms, ${e.exp.toFixed(0)} expected${e.pv && e.pv.family ? '; shape seen ' + e.pv.family + ' times' : ''}`
     : e.type === 'vbeat' ? `QRS unlike the normal beats; came after ${e.rr.toFixed(0)} ms, ${e.exp.toFixed(0)} expected`
     : e.type === 'avblock' ? `${e.np} P wave${e.np > 1 ? 's' : ''} with no QRS${e.block ? ', ' + e.block : ''}; ${e.rr.toFixed(0)} ms between beats, ${e.exp.toFixed(0)} expected`
@@ -1091,7 +1092,7 @@ async function loadEvents() {
     const d = await api(`/api/rec/${rec.id}/events`);
     if (seq !== EV.seq || rec !== S.rec) return;
     EV.data = d; EV.cur = -1;
-    if (!EV.types) EV.types = new Set(['vrun', 'bigeminy', 'couplet', 'pvc', 'avblock', 'af', 'pause', 'early', 'run']);
+    if (!EV.types) EV.types = new Set(['altqrs', 'vrun', 'bigeminy', 'couplet', 'pvc', 'avblock', 'af', 'pause', 'early', 'run']);
     renderEvents(); invalidate();
   } catch (e) { if (seq === EV.seq) body.innerHTML = `<div class="status err"><i></i><span>${esc(e.message)}</span></div>`; }
 }
@@ -1243,14 +1244,14 @@ $('jumpBox').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') jump
 
 // ---------- rhythm events entered by hand: D (or "+ Event"), then the number of the kind ----------
 const MY = { list: [], last: null, range: null };
-const MYNAMES = { pvc: 'Ventricular beat (PVC)', couplet: 'Ventricular couplet', bigeminy: 'Bigeminy', vrun: 'Ventricular run (VT)', avblock: 'AV block',
+const MYNAMES = { altqrs: 'Alternating QRS / bidirectional', pvc: 'Ventricular beat (PVC)', couplet: 'Ventricular couplet', bigeminy: 'Bigeminy', vrun: 'Ventricular run (VT)', avblock: 'AV block',
   pause: 'Pause / dropped beat', af: 'Atrial fibrillation', early: 'Early beat (atrial)', run: 'Fast run (SVT)', other: 'Other' };
 const MYTYPES = Object.keys(MYNAMES);
 async function loadMine() {
   const rec = S.rec;
   try { const d = await api(`/api/rec/${rec.id}/events/mine`); if (rec === S.rec) { MY.list = d.events; invalidate(); } } catch (e) { /* an older program: nothing to show */ }
 }
-const MYWORDS = { pvc: 'pvc vpc vpb ventricular beat premature ectopic', couplet: 'couplet pair', bigeminy: 'bigeminy bigeminal', vrun: 'vt vtach ventricular run tachycardia nsvt salvo triplet',
+const MYWORDS = { altqrs: 'alternating alt bidirectional bvt bdvt alternans', pvc: 'pvc vpc vpb ventricular beat premature ectopic', couplet: 'couplet pair', bigeminy: 'bigeminy bigeminal', vrun: 'vt vtach ventricular run tachycardia nsvt salvo triplet',
   avblock: 'av block avb heart block wenckebach mobitz dropped p', pause: 'pause dropped beat sinus arrest', af: 'af afib atrial fibrillation', early: 'early pac apc atrial premature', run: 'fast run svt supraventricular tachycardia', other: 'other' };
 function closeQuick() { const q = $('evQuick'); if (q) q.hidden = true; MY.range = null; }
 // what was typed -> [kind, note]. "pvc" -> PVC; "vt, after pause" -> VT with a note; anything unknown -> Other, with the text kept as the note

@@ -38,11 +38,11 @@ IRREG, IRREG_N = 0.12, 20
 GAP_S = 1.0
 BURST_MS, BURST_GAPS, BIG = 30.0, 2, 1.6     # spikes closer than this, at least this many times; 'big' = x normal R
 MAX_LIST = 20000
-ALGO = 20                 # raise whenever the rules or checks change, so stored results are recalculated
+ALGO = 21                 # raise whenever the rules or checks change, so stored results are recalculated
 NAMES = {"pause": "Pause / dropped beat", "early": "Early beat", "run": "Fast run", "irregular": "Irregular stretch",
          "gap": "No beats found", "other": "Other", **rhythm.NAMES}
 V = rhythm.VTYPES
-ORDER = ("vrun", "bigeminy", "couplet", "pvc", "vbeat", "avblock", "pause", "af", "early", "run", "irregular", "gap", "other")
+ORDER = ("altqrs", "vrun", "bigeminy", "couplet", "pvc", "vbeat", "avblock", "pause", "af", "early", "run", "irregular", "gap", "other")
 _cache: dict = {}
 
 
@@ -277,7 +277,7 @@ def _check(rec: str, ch: int, ev: list[dict], R: np.ndarray) -> None:
     else:
         limit = 0.12
     for e, v in zip(ev, nz):
-        if "flag" not in e and np.isfinite(v) and v > limit:
+        if "flag" not in e and np.isfinite(v) and v > limit and e["type"] != "altqrs":
             e["flag"] = "noisy"
 
 
@@ -364,6 +364,21 @@ def _calc(rec: str, sources=None, ch: int | None = None) -> dict:
             ev.append(v)
         if drop:
             ev = [e for e in ev if not (e["type"] == "early" and round(e["t"], 6) in drop)]
+        # stretches where the QRS changes on every beat, found from the signal itself. What the beat-by-beat
+        # search listed inside such a stretch (single PVCs, couplets, "irregular", ...) is the same thing seen
+        # piecemeal, so it is folded into the stretch.
+        alts = [dict(a) for a in rhythm.alternating_saved(rec, ch)]
+        if alts:
+            a0 = np.array([a["t"] for a in alts]) - 0.05
+            a1 = np.array([a["t1"] for a in alts]) + 0.05
+            keep = []
+            for e in ev:
+                j = int(np.searchsorted(a0, e["t"], side="right")) - 1
+                if e["type"] != "gap" and j >= 0 and e["t1"] <= a1[j]:
+                    alts[j]["folded"] = alts[j].get("folded", 0) + 1
+                else:
+                    keep.append(e)
+            ev = keep + alts
         ev.sort(key=lambda e: e["t"])
     total = len(ev)
     counts: dict = {}
@@ -382,6 +397,10 @@ def _calc(rec: str, sources=None, ch: int | None = None) -> dict:
             elif e["type"] == "irregular" and "flag" not in e:
                 rhythm.afib(rec, ch, e, R, sh)
         for e in ev:
+            if e["type"] == "altqrs":
+                e["checks"] = [list(c) for c in e["checks"]] + ([[True, f"{e['folded']} separate findings inside it (single beats, couplets, irregular stretches) were folded into this one"]] if e.get("folded") else [])
+                e["conf"] = max(0, e["conf"] - (60 if "flag" in e else 0))
+                continue
             e["conf"] = _confidence(e)
     for e in ev:
         c = counts.setdefault(e["type"], {"all": 0, "clean": 0})
